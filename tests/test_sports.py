@@ -11,6 +11,11 @@ from tunerbox import config, db, guide, scoreboard, sports
     ("College Basketball", "Sports event", "Basketball"),
     ("Premier League", "Football", "Soccer"),          # UK-style category: the title wins
     ("Premier League Football", "Sports", "Soccer"),
+    ("Rugby World Cup", "Sports", "Rugby"),
+    ("ICC Cricket World Cup", "Sports", "Cricket"),
+    ("FIFA World Cup", "Sports", "Soccer"),
+    ("World Cup", "Skiing", "Skiing"),
+    ("World Cup", "Sports", "Soccer"),
     ("Lakers at Celtics", "Basketball", "Basketball"),  # nothing in the title: the category decides
     ("NASCAR Cup Series", "Sports", "Motorsports"),
     ("UFC Fight Night", "Sports", "MMA"),
@@ -236,6 +241,15 @@ def _channel(n, name, programs):
                (f"gn:{n}", start, stop, title, subtitle, category))
 
 
+def test_numbered_events_are_searchable_but_empty_slots_are_not():
+    sid = db.run("INSERT INTO sources(name, type, url) VALUES ('p', 'm3u', 'http://x')")
+    for name in ("UFC 310", "WrestleMania 41", "ESPN+ 12", "PPV Event 03", "UFC 01"):
+        db.run("INSERT INTO streams(key, source_id, name, url, grp) VALUES (?, ?, ?, 'http://s', 'PPV')",
+               (name, sid, name))
+    guide.invalidate()
+    assert {f["name"] for f in sports.search("PPV")["feeds"]} == {"UFC 310", "WrestleMania 41"}
+
+
 def test_scoreboard_games_in_overview():
     now = int(time.time())
     h = 3600
@@ -442,6 +456,9 @@ def test_public_game_has_both_teams_logos_and_colours():
     ("WWE NXT", "", "", 1, "live"),
     ("NBA Basketball", "Sports", "", 0, "on"),                 # the guide doesn't say: neither live nor a replay
     ("Cubs Classics", "Sports", "", 0, "replay"),
+    ("World Baseball Classic", "Sports", "", 1, "live"),
+    ("NHL Winter Classic", "Sports", "", 1, "live"),
+    ("NHL Winter Classic Replay", "Sports", "", 1, "replay"),
     ("TNA No Surrender 2012", "Special", "Special|Pro wrestling", 0, "replay"),   # an old event
     ("Fight Sports: Boxing", "Sports", "Sports|Classic Sport Event|Boxing", 0, "replay"),
     ("Mile High Postgame Live", "Sports", "", 1, "show"),      # live, but a show about the game

@@ -133,6 +133,14 @@ def test_dated_wrestling_event_feeds_show_in_sports_without_a_cached_card(lineup
         "Wrestling", int(datetime(2026, 11, 30, 20, tzinfo=et).timestamp()), int(hour == 20), ["f1", "f2"])
 
 
+def test_dated_24_hour_feed_uses_its_zone_and_keeps_event_number():
+    start = int(datetime(2026, 12, 1, 1, tzinfo=timezone.utc).timestamp())
+    item = fightdb.feed_schedule("PPV Event 01: UFC 310 start:2026-11-30 20:00:00 ET", start)
+    assert item["title"] == "UFC 310" and item["start"] == start
+    assert fightdb.feed_schedule("UFC 310 (11.30 24:30 ET)", start) is None
+    assert fightdb.feed_schedule("UFC 310 20:00", start) is None
+
+
 def test_eastern_event_feed_time_uses_daylight_saving():
     now = int(datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp())
     item = fightdb.feed_schedule("PPV EVENT 01: WWE RAW (6.1 8:00 PM ET)", now)

@@ -284,6 +284,7 @@ _FEED_DATE = re.compile(
     r"\b(?:(?P<year>20\d{2})[-/.](?P<month>\d{1,2})[-/.](?P<day>\d{1,2})|"
     r"(?P<month_alt>\d{1,2})[-/.](?P<day_alt>\d{1,2})(?:[-/.](?P<year_alt>20\d{2}))?)\b")
 _FEED_TIME = re.compile(r"\b(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap])\.?m\.?\b", re.I)
+_FEED_24H = re.compile(r"(?<![\d:])(?P<hour>\d{1,2}):(?P<minute>\d{2})(?::[0-5]\d)?(?![\d:])")
 _FEED_ZONE = re.compile(r"\b(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UTC|GMT)\b", re.I)
 _FEED_ZONE_OFFSETS = {
     "ET": -5, "EST": -5, "EDT": -4, "CT": -6, "CST": -6, "CDT": -5,
@@ -324,18 +325,24 @@ def _feed_schedule_parts(name):
     raw = (name or "").strip()
     title = _FEED_PREFIX.sub("", raw, count=1)
     found_time = _FEED_TIME.search(title)
+    if not found_time and _FEED_DATE.search(title):
+        found_time = _FEED_24H.search(title)
     if not found_time:
         return None
 
     hour, minute = int(found_time["hour"]), int(found_time["minute"] or 0)
-    if not 1 <= hour <= 12 or minute > 59:
+    if minute > 59 or hour > 23:
         return None
-    hour = hour % 12 + (12 if found_time["ampm"].lower() == "p" else 0)
+    if found_time.re is _FEED_TIME:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if found_time["ampm"].lower() == "p" else 0)
     zone_match = _FEED_ZONE.search(title)
     zone_code = zone_match.group(1).upper() if zone_match else ""
 
+    title = re.sub(r"\b(?:start|stop)\s*:\s*(?=20\d\d-)", " ", title, flags=re.I)
     title = _FEED_DATE.sub(" ", title)
-    title = _FEED_TIME.sub(" ", title)
+    title = found_time.re.sub(" ", title)
     title = _FEED_ZONE.sub(" ", title)
     title = re.sub(r"\(\s*\)", " ", title)
     title = re.sub(r"\s+", " ", title).strip(" .:-()[]")

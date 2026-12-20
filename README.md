@@ -333,6 +333,7 @@ Neither happens while a recording is running or a phone remote is open. Turn eit
     * **Coming Up:** the next 2 days. OK opens the record options.
     * **Sports Channels:** sports networks with what's on now.
     * **Events:** event groups from your playlists, such as PPV, PLE, special events, ESPN+, Peacock events, and NFL/NBA/NHL team feeds.
+      Numbered events such as *UFC 310* and *WrestleMania 41* are searchable by name. Empty slots such as *ESPN+ 12* stay out of search.
   * **Enhanced** lists the sports down the left (▲ ▼ pick, ▶ goes in, ◀ comes back) and shows the one picked on the right:
     * **Live now:** the most interesting game big (a favorite team's, then a close one late on), the other games as score cards with team logos, then the other live sports and what's starting soon. With more than six games, the last card jumps to that sport.
     * **Your teams**, **Coming up** (by day), each **sport** (its live or next event big, the rest under Today, Tomorrow…), **Sports Channels** and **Event feeds**. Sports with nothing on today are under **More sports**.
@@ -342,7 +343,7 @@ Neither happens while a recording is running or a phone remote is open. Turn eit
   * **UFC and PFL** are fight cards rather than games: a card is listed under its name (*UFC Fight Night: Procházka vs. Stirling*), matched by its main event's fighters, and on from the prelims until the main card ends. Its main-card feed comes first and the prelims feed second; press conferences and weigh-ins are left out.
 * **Favorite teams** (Setup › Settings › **Sports**): in **On Now**, LIVE broadcasts come first, then favorite-team games within LIVE and ON. Their games pop up on the TV when they start. A favorite team's game that turns close late on, or goes to overtime, pops up once more; turn that off with *Pop up when your team's game is close*.
 * **Event feeds only carry video while an event is on**, so the playlist scan usually marks them dead and they get no channel number.
-  * A sports event feed with a date and a 12-hour start time (AM/PM) in its name can also appear in **Coming Up** (or **On Now** once it starts); same-title feeds at that time are grouped. Feeds without a date aren't scheduled automatically.
+  * A sports event feed with a date and a 12-hour (AM/PM) or 24-hour start time in its name can also appear in **Coming Up** (or **On Now** once it starts); same-title feeds at that time are grouped. Feeds without a date aren't scheduled automatically.
   * Opening a group checks which feeds are live (if the last check is over 15 minutes old). Live feeds are listed first.
   * You can still try any feed. Last/Back returns to the channel you were watching.
   * Xtream feeds aren't checked unless *probe Xtream* is on in Settings, because providers limit connections.

@@ -39,7 +39,7 @@ SPORTS_CHANNEL = re.compile(
 # Sports the guide often files as "Series", "Special" or nothing (wrestling, fights, rodeo): the title decides.
 # Only names that can't be anything else: a bare "Raw" or "Impact" would catch talk and religious shows.
 SPORT_TITLE = re.compile(
-    r"\b(wwe|aew|all elite wrestling|nxt|smackdown|monday night raw|wwe raw|tna|ring of honor|roh wrestling|njpw|"
+    r"\b(wwe|wrestlemania|aew|all elite wrestling|nxt|smackdown|monday night raw|wwe raw|tna|ring of honor|roh wrestling|njpw|"
     r"new japan pro.?wrestling|lucha libre|nwa powerrr?|wrestling|ufc|bellator|pfl|bkfc|kickboxing|"
     r"boxing|premier boxing champions|top rank|pbr|professional bull riders|bull riding|rodeo|monster jam|"
     # more promotions (wrestling, MMA, kickboxing): full names, or short ones nothing else uses
@@ -64,6 +64,7 @@ EVENT_GROUP = re.compile(
 NOT_EVENTS = re.compile(r"24/7|cinema|movie|film|series|original|network|kids|music", re.I)
 # "ESPN+ 12", "PPV Event 03", ":Golf  02": an empty slot until an event is scheduled
 GENERIC_SLOT = re.compile(r"^[A-Za-z+: ]{0,28}?[\s#|:-]*\d{1,3}\s*$")
+NUMBERED_EVENT = re.compile(r"^(?:ufc|(?:wwe\s+)?wrestlemania|bellator|glory|ksw|cage warriors)\s*#?\s*[1-9]\d{0,2}$", re.I)
 EMPTY_SLOT = re.compile(r"no event|2098-|[:|-]\s*$|^\W*$", re.I)
 ENDED = re.compile(r"^\W*(ended|end)\s*\|", re.I)
 HEADER = re.compile(r"^\W*#{2,}|#{3,}\W*$")              # "####### ESPN+ PPV #######"
@@ -75,7 +76,7 @@ COUNTRY_PREFIX = re.compile(r"^\W*([A-Za-z]{2,3})\s*[|:]")
 # First match wins: soccer comes before football so "Premier League Football" counts as soccer.
 SPORT_TYPES = [(name, re.compile(rx, re.I)) for name, rx in [
     ("Soccer", r"\b(soccer|f[uú]tbol|futebol|efl|mls|nwsl|premier league|epl|la ?liga|liga mx|serie a|bundesliga|ligue 1|uefa|"
-               r"champions league|europa league|fifa|world cup|copa|concacaf|fa cup|carabao)\b"),
+               r"champions league|europa league|fifa|copa|concacaf|fa cup|carabao)\b"),
     ("Football", r"\b(nfl|ncaaf|cfb|xfl|ufl|cfl|football|super bowl|bowl game)\b"),
     ("Basketball", r"\b(nba|wnba|ncaab|cbb|basketball|baloncesto|march madness|final four)\b"),
     ("Baseball", r"\b(mlb|baseball|b[eé]isbol|world series)\b"),
@@ -89,7 +90,7 @@ SPORT_TYPES = [(name, re.compile(rx, re.I)) for name, rx in [
             r"one championship|one friday fights|one fight night|cage warriors|invicta fc|glory \d+|glory rivals|"
             r"glory kickboxing|k-1|oktagon|ksw|jungle fight)\b"),
     ("Boxing", r"\b(boxing|boxeo)\b"),
-    ("Wrestling", r"\b(wrestling|wwe|aew|raw|smackdown|nxt|tna|ring of honor|njpw|lucha libre|gcw|mlw|cmll|"
+    ("Wrestling", r"\b(wrestling|wwe|wrestlemania|aew|raw|smackdown|nxt|tna|ring of honor|njpw|lucha libre|gcw|mlw|cmll|"
                   r"aaa lucha libre|house of hardcore|czw|aiw|stardom|nwa powerrr?)\b"),
     ("Volleyball", r"\bvolleyball\b"),
     ("Lacrosse", r"\blacrosse\b"),
@@ -109,6 +110,7 @@ SPORT_TYPES = [(name, re.compile(rx, re.I)) for name, rx in [
     ("Curling", r"\bcurling\b"),
     ("Poker", r"\bpoker\b"),
 ]]
+_WORLD_CUP = re.compile(r"\bworld cup\b", re.I)
 _GENERIC_SPORT = re.compile(r"^(sports?|sports? events?|sporting events?|multi-sport event|action sports|"
                             r"extreme sports|sports? non-event|sports talk)$", re.I)
 
@@ -130,17 +132,18 @@ def sport_type(p):
     cats = [c.strip() for c in [p.get("category") or ""] + (p.get("genres") or "").split("|")]
     cats = " | ".join(c for c in cats if c and not _GENERIC_SPORT.match(c))
     # title first: UK-style guides file soccer under "Football"
-    for text in (p.get("title") or "", cats, p.get("subtitle") or ""):
+    fields = (p.get("title") or "", cats, p.get("subtitle") or "")
+    for text in fields:
         for name, rx in SPORT_TYPES:
             if text and rx.search(text):
                 return name
-    return ""
+    return "Soccer" if any(_WORLD_CUP.search(text) for text in fields) else ""
 
 
 # What kind of sports listing a row is, for the Sports screen: a scoreboard "game", a "live" broadcast,
 # a "replay" (classic, rewind, an old event), a "show" about sport (talk, pre/postgame, highlights), or
 # "on" when the guide doesn't say. Replays and shows are kept out of the way unless asked for.
-REPLAY_TITLE = re.compile(r"\b(classics?|rewind|replay|encore|re-?airs?|from the vault|greatest games?|instant classics?)\b", re.I)
+REPLAY_TITLE = re.compile(r"\b(classics|rewind|replay|encore|re-?airs?|from the vault|greatest games?|instant classics?)\b", re.I)
 SHOW_TITLE = re.compile(r"\b(pre-?game|post-?game|pre-?race|post-?race|pre-?fight|post-?fight|countdown|preview|recap|"
                         r"highlights|magazine|insiders?|report|daily|uncut|in 60|press conference|weigh-?ins?|"
                         r"sportscenter|central|talk|show)\b", re.I)
@@ -167,6 +170,8 @@ def program_kind(p, genres="", now=None):
         return "replay"
     if p.get("is_live") or LIVE_TITLE.search(title):
         return "live"
+    if re.search(r"\bclassic\b", title, re.I):
+        return "replay"
     if p.get("is_new") and sport_type(p) in NEW_IS_LIVE:
         return "live"
     # Gracenote flags every first run "New" and live sport "Live": a listing with neither is a re-air.
@@ -823,7 +828,7 @@ EARLY_CARD = 6 * 3600       # a fight card's listing can start this long after t
 
 
 # every SPORT_TYPES name in one pattern: most of a whole guide is checked against it, so one search, not 30
-_ANY_SPORT = re.compile("|".join(f"(?:{rx.pattern})" for _, rx in SPORT_TYPES), re.I)
+_ANY_SPORT = re.compile(_WORLD_CUP.pattern + "|" + "|".join(f"(?:{rx.pattern})" for _, rx in SPORT_TYPES), re.I)
 
 
 def _maybe_sport(p):
@@ -841,7 +846,7 @@ def _feed_out(r):
     ended = bool(ENDED.match(name))
     return {"key": r["key"], "name": name, "group": r["grp"], "logo": r["logo"],
             "status": r["status"], "checked": r["checked_at"], "ended": ended,
-            "slot": ended or bool(GENERIC_SLOT.match(name) or EMPTY_SLOT.search(name))}
+            "slot": ended or bool(EMPTY_SLOT.search(name) or (GENERIC_SLOT.match(name) and not NUMBERED_EVENT.match(name)))}
 
 
 def _group_name(r, kind):
