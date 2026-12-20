@@ -109,7 +109,10 @@ DEFAULTS = {
     "sports_early_alerts": False,
     "sports_status_alerts": False,
     "sports_feed_alerts": False,
+    "sports_recording_alerts": False,
     "sports_failover": False,
+    "sports_record_favorites": False,
+    "sports_record_leagues": [],
     # Wrestling and fight promotions whose shows' cards, venues and results are read from TheSportsDB and
     # added to their listings and event feeds on Sports & Events (keys are in fightdb.py; [] = off)
     "fight_promotions": ["wwe", "aew", "njpw", "cmll", "aaa", "gcw", "mlw", "aiw", "czw", "icw", "hoh",
@@ -379,7 +382,7 @@ def clean_changes(changes: dict, from_pc: bool, allow=()) -> dict:
             v = [str(u).strip() for u in v if str(u).strip()]
         elif k == "allowed_hosts":
             v = sorted({str(h).strip().lower().rstrip(".") for h in v if str(h).strip()})
-        elif k in ("sports_leagues", "fight_promotions"):
+        elif k in ("sports_leagues", "sports_record_leagues", "fight_promotions"):
             v = sorted({str(x).strip().lower() for x in v if str(x).strip()})
         elif k == "sports_teams":
             v = sorted({str(x).strip().lower() for x in v if re.fullmatch(r"[a-z0-9]+:[a-z0-9-]+", str(x).strip().lower())})

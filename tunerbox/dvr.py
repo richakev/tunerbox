@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import config, db, guide, media, tuner
+from . import config, db, guide, media, sports_dvr, tuner
 from .streaming import NO_WINDOW, ffmpeg_bin
 
 log = logging.getLogger("tunerbox.dvr")
@@ -260,6 +260,9 @@ def conflicts():
 def _start(rec):
     ch = guide.channel(rec["number"])
     streams = guide.stream_rows(ch["streams"]) if ch else []
+    if not sports_dvr.attach(rec, streams):
+        log.info("Skipping sports recording %s: game or rule no longer active", rec["id"])
+        return
     if not streams:
         db.run("UPDATE recordings SET status='failed', error='No stream mapped' WHERE id=?", (rec["id"],))
         return
@@ -271,7 +274,12 @@ def _start(rec):
         return
     base = _base(rec)
     base.parent.mkdir(parents=True, exist_ok=True)
-    db.run("UPDATE recordings SET status='recording', file=? WHERE id=?", (str(base) + ".mp4", rec["id"]))
+    with db.conn() as con:
+        claimed = con.execute("""UPDATE recordings SET status='recording', file=?
+                                 WHERE id=? AND status='scheduled' AND number=? AND start=? AND stop=?""",
+                              (str(base) + ".mp4", rec["id"], rec["number"], rec["start"], rec["stop"]))
+        if not claimed.rowcount:
+            return
     _busy.add(rec["id"])
     threading.Thread(target=_record_then_free, args=(rec, streams, base), daemon=True).start()
 
@@ -312,15 +320,20 @@ GOOD_RUN = 60   # seconds of recording after which a dropout no longer counts ag
 
 def _record(rec, streams, base: Path):
     from .connections import Full, dvr_takes_over
-    stop_at = rec["stop"] + int(config.get("dvr_pad_after", 180))
+    padding = int(config.get("dvr_pad_after", 180))
+    stop_at = rec["stop"] + padding
+    sports_game = bool(rec.get("sports_link"))
+    retry_margin = 0 if sports_game else 5
     ts = _ext(base, ".ts")
     err = ""
     attempt = tries = waiting = 0
     take = logged = False
     while attempt < len(streams) * 3:  # cycle through alternates on failure
+        if sports_game:
+            stop_at = sports_dvr.deadline(rec, int(time.time()), padding)
         s = streams[tries % len(streams)]
         tries += 1
-        if stop_at - int(time.time()) <= 5:
+        if stop_at - int(time.time()) <= retry_margin:
             break
         try:
             sub = tuner.join(s["url"], s.get("video_mode") or "copy", "aac", 0, any_mode=True, name=f"dvr:{rec['id']}",
@@ -352,14 +365,23 @@ def _record(rec, streams, base: Path):
         _active[rec["id"]] = sub
         began = time.monotonic()
         try:
-            _capture(sub, ts, stop_at)
+            if sports_game:
+                while rec["id"] in _active:
+                    now = int(time.time())
+                    if stop_at <= now or not _capture(sub, ts, stop_at):
+                        break
+                    stop_at = sports_dvr.deadline(rec, int(time.time()), padding)
+            else:
+                _capture(sub, ts, stop_at)
         finally:
             sub.close()
         ran = time.monotonic() - began
         err = sub.tuner.error()[-300:]
         if _active.pop(rec["id"], None) is None:
             break  # cancelled
-        if int(time.time()) >= stop_at - 5:
+        if sports_game:
+            stop_at = sports_dvr.deadline(rec, int(time.time()), padding)
+        if int(time.time()) >= stop_at - retry_margin:
             break
         log.warning("Recording %s interrupted (attempt %d): %s", rec["title"], attempt, err)
         if ran >= GOOD_RUN:
@@ -391,8 +413,9 @@ def _capture(sub, ts: Path, stop_at):
             except queue.Empty:
                 continue
             if not chunk:
-                return
+                return False
             out.write(chunk)
+    return True
 
 
 def _finish_file(rec_id, base: Path, cancelled=False, err="", note=""):

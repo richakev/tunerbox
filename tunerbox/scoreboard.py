@@ -75,6 +75,7 @@ def favorites():
 def selected():
     """Leagues whose games are looked up: the ones picked, plus those of the favorite teams."""
     want = set(config.get("sports_leagues") or []) | {lg for lg, _ in favorites()}
+    want.update(config.get("sports_record_leagues") or [])
     return [k for k in LEAGUES if k in want]
 
 

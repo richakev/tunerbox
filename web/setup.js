@@ -1197,6 +1197,8 @@ let leagueList = null;
 // Each sport is a small card: its leagues as chips, how many are picked, and All / None.
 const SPORT_ICON = { Football: "🏈", Basketball: "🏀", Baseball: "⚾", Hockey: "🏒", Soccer: "⚽", MMA: "🥊" };
 function syncLeagues() {
+  const record = new Set($("set-form").elements.sports_record_leagues.value.split(","));
+  $("record-leagues").querySelectorAll("input").forEach((b) => (b.checked = record.has(b.value)));
   const want = new Set($("set-form").elements.sports_leagues.value.split(",").filter(Boolean));
   $("league-grid").querySelectorAll("input").forEach((b) => (b.checked = want.has(b.value)));
   for (const card of $("league-grid").querySelectorAll(".league-card")) {
@@ -1214,6 +1216,8 @@ function saveLeagues() {
 async function loadLeagues() {
   if (!leagueList) {
     leagueList = await api("/api/sports/leagues");
+    $("record-leagues").innerHTML = leagueList.map((l) =>
+      `<label class="chip"><input type="checkbox" value="${esc(l.key)}"><span>${esc(l.name)}</span></label>`).join("");
     const sports = [...new Set(leagueList.map((l) => l.sport))];
     $("league-grid").innerHTML = sports.map((s) => `<div class="league-card"><div class="lc-head"><span class="lc-ico" aria-hidden="true">${SPORT_ICON[s] || "🏅"}</span>`
       + `<b>${esc(s)}</b><span class="lc-n"></span><button type="button" class="lc-all" aria-label="Pick all or none of ${esc(s)}"></button></div><div class="chips">`
@@ -1223,6 +1227,10 @@ async function loadLeagues() {
   syncLeagues();
 }
 $("league-grid").addEventListener("change", saveLeagues);     // runs before the form's own change handler
+$("record-leagues").addEventListener("change", () => {
+  $("set-form").elements.sports_record_leagues.value = [...$("record-leagues").querySelectorAll("input:checked")]
+    .map((b) => b.value).sort().join(",");
+});
 
 // Wrestling and fight promotions (TheSportsDB): the same cards as the leagues, saved in fight_promotions
 let promoList = null;

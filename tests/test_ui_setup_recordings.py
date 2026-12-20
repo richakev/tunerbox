@@ -68,6 +68,32 @@ def rows(pg, group):
                                    "rs => rs.map(r => r.innerText.replace(/\\s+/g, ' ').trim())")
 
 
+def test_sports_dvr_picks_recording_leagues_separately(browser):  # noqa: F811
+    pg = browser.new_page()
+    pg.route("**/*", server([], []))
+    pg.route("**/api/sports/leagues", lambda route: route.fulfill(json=[
+        {"key": "nfl", "name": "NFL", "sport": "Football"}, {"key": "nba", "name": "NBA", "sport": "Basketball"}]))
+    pg.route("**/api/sports/promotions", lambda route: route.fulfill(json=[]))
+    saved = []
+
+    def settings(route):
+        if route.request.method == "POST":
+            saved.append(route.request.post_data_json)
+        route.fulfill(json={"sports_leagues": ["nba"], "sports_record_leagues": [], "home_order": []})
+
+    pg.route("**/api/settings", settings)
+    pg.goto(BASE + "/setup#settings")
+    pg.locator('#set-nav [data-cat="sports"]').click(timeout=4000)
+    pg.locator("#record-leagues .chip").first.click(timeout=4000)
+    pg.locator('input[name="sports_record_favorites"]').check(timeout=4000)
+    pg.evaluate("""() => document.querySelector('#set-form').dispatchEvent(new Event('submit', {cancelable: true}))""")
+    pg.wait_for_function("document.querySelector('#set-dirty').textContent === 'All changes saved'", timeout=4000)
+    assert saved[0]["sports_leagues"] == ["nba"]
+    assert saved[0]["sports_record_leagues"] == ["nfl"] and saved[0]["sports_record_favorites"]
+    assert not saved[0]["sports_failover"]
+    pg.close()
+
+
 def test_recordings_are_grouped_with_their_details(browser):  # noqa: F811
     pg = open_dvr(browser, RECS)
     heads = pg.eval_on_selector_all("#rec-body h4", "hs => hs.map(h => h.innerText)")

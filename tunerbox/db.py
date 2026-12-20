@@ -170,6 +170,12 @@ CREATE TABLE IF NOT EXISTS reminders (
     created INTEGER DEFAULT 0,
     UNIQUE (number, start)
 );
+CREATE TABLE IF NOT EXISTS sports_recordings (
+    event_id TEXT PRIMARY KEY,
+    recording_id INTEGER NOT NULL UNIQUE, -- keep the link after cancellation to suppress re-scheduling
+    scheduled_stop INTEGER NOT NULL,
+    alternatives TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sports_events (  -- games from the scoreboard (see scoreboard.py)
     id TEXT PRIMARY KEY,           -- <league>:<ESPN event id>
     league TEXT NOT NULL,

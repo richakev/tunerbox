@@ -478,6 +478,17 @@ def api_sports_alerts():
     return sports.favorite_alerts()
 
 
+@app.get("/api/sports/recording-alerts")
+def api_sports_recording_alerts():
+    if not dvr.enabled() or not config.get("sports_recording_alerts"):
+        return []
+    now = int(time.time())
+    return db.rows("""SELECT r.id, r.number, r.channel_name, r.title, r.subtitle, r.start, r.stop
+                      FROM sports_recordings s JOIN recordings r ON r.id=s.recording_id
+                      WHERE r.status IN ('scheduled','recording') AND r.start BETWEEN ? AND ? ORDER BY r.start""",
+                   (now, now + 900))
+
+
 @app.get("/api/sports/group")
 def api_sports_group(name: str):
     g = sports.group_feeds(name)

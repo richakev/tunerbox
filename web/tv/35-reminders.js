@@ -58,6 +58,11 @@ async function loadGameAlerts() {
     }
     for (const id of lastGameState.keys()) if (!active.has(id)) lastGameState.delete(id);
     RM.games = alerts;
+    if (st.sports_recording_alerts) {
+      const recordings = await api("/api/sports/recording-alerts");
+      for (const r of recordings) alerts.push({ ...r, key: `recording:${r.id}`, kind: "Recording soon",
+        when: `Scheduled for ${fmtTime(r.start)}`, start: r.start - 240, stop: r.start });
+    }
   } catch (e) { console.warn("Sports alerts unavailable", e); }
 }
 async function loadReminders() {

@@ -317,6 +317,14 @@
         <label class="set-row"><span class="set-text"><b>Game updates</b><small>Notify me when a favorite game starts, is delayed or postponed, or a followed fight's main card starts.</small></span><input type="checkbox" class="toggle" name="sports_status_alerts"></label>
         <label class="set-row"><span class="set-text"><b>Feed available</b><small>Notify me when a favorite game's event feed comes online during play.</small></span><input type="checkbox" class="toggle" name="sports_feed_alerts"></label>
         <label class="set-row"><span class="set-text"><b>Try other broadcasts automatically</b><small>When a game selected on the TV loses signal, try its other ranked channels and event feeds once each.</small></span><input type="checkbox" class="toggle" name="sports_failover"></label>
+        <div class="set-block">
+          <div class="set-head"><span class="set-text"><b>Sports DVR</b><small>Record matching games on mapped channels over the next two days. Live games can run up to two hours past their scheduled stop plus DVR padding. Selecting a league here also follows it.</small></span></div>
+          <label class="set-row"><span class="set-text"><b>Record favorite teams</b></span><input type="checkbox" class="toggle" name="sports_record_favorites"></label>
+          <label class="set-row"><span class="set-text"><b>Notify me before sports recordings</b></span><input type="checkbox" class="toggle" name="sports_recording_alerts"></label>
+          <b>Record every game in these leagues</b>
+          <input type="hidden" name="sports_record_leagues" data-list="1">
+          <div class="chips" id="record-leagues"></div>
+        </div>
         <label class="set-row"><span class="set-text"><b>List games you have no channel for</b><small>Games that none of your channels or event feeds carry are still listed, with where they air.</small></span><input type="checkbox" class="toggle" name="sports_show_unmatched"></label>
         <label class="set-row"><span class="set-text"><b>Sports &amp; Events countries</b><small>Country codes of playlist groups to show: US, or US,CA,UK, or * for all.</small></span><input name="sports_regions" placeholder="US"></label>
       </div>

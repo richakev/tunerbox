@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from tunerbox import api, config, db, guide, scoreboard, sports
+from tunerbox import api, config, db, dvr, guide, scoreboard, sports, sports_dvr
 
 
 @pytest.mark.parametrize("title, category, want", [
@@ -268,6 +268,60 @@ def test_numbered_events_are_searchable_but_empty_slots_are_not():
     assert {f["name"] for f in sports.search("PPV")["feeds"]} == {"UFC 310", "WrestleMania 41"}
 
 
+@pytest.mark.parametrize("rule", [{"sports_record_favorites": True}, {"sports_record_leagues": ["nfl"]}])
+def test_sports_dvr_rules_rank_simulcasts_and_respect_cancel(rule):
+    now = int(time.time())
+    start = now + 600
+    for n in (5, 6):
+        _channel(n, f"FOX {n}", [(start, start + 7200, "NFL Football", "Dallas Cowboys at Philadelphia Eagles", "Sports")])
+    db.run("UPDATE streams SET status='ok', checked_at=? WHERE key='k6'", (now,))
+    _store(_game(1, "nfl", start, {**EAGLES, "id": "21"}, COWBOYS))
+    guide.invalidate()
+    config.update({"sports_teams": ["nfl:21"], "sports_leagues": []})
+    sports_dvr.sync(now)
+    assert not db.rows("SELECT * FROM recordings")
+    config.update({**rule, "sports_recording_alerts": True})
+    sports_dvr.sync(now)
+    sports_dvr.sync(now)
+    rec, = db.rows("SELECT * FROM recordings")
+    assert rec["number"] == 6 and rec["start"] == start
+    assert api.api_sports_recording_alerts()[0]["id"] == rec["id"]
+    streams = guide.stream_rows(["k6"])
+    sports_dvr.attach(rec, streams)
+    assert [s["key"] for s in streams] == ["k6", "k5"]
+    dvr.cancel(rec["id"])
+    sports_dvr.sync(now)
+    assert not db.rows("SELECT * FROM recordings")
+
+
+def test_sports_dvr_does_not_take_over_manual_recording():
+    now = int(time.time())
+    start = now + 600
+    _channel(5, "FOX", [(start, start + 7200, "NFL Football", "Dallas Cowboys at Philadelphia Eagles", "Sports")])
+    _store(_game(1, "nfl", start, EAGLES, COWBOYS))
+    guide.invalidate()
+    dvr.schedule(5, start, start + 7200, "Manual")
+    config.update({"sports_record_leagues": ["nfl"]})
+    sports_dvr.sync(now)
+    assert not db.rows("SELECT * FROM sports_recordings")
+    assert db.one("SELECT title FROM recordings")["title"] == "Manual"
+
+
+def test_sports_dvr_rule_disabled_before_start():
+    now = int(time.time())
+    start = now + 600
+    _channel(5, "FOX", [(start, start + 7200, "NFL Football", "Dallas Cowboys at Philadelphia Eagles", "Sports")])
+    _store(_game(1, "nfl", start, EAGLES, COWBOYS))
+    guide.invalidate()
+    config.update({"sports_record_leagues": ["nfl"]})
+    sports_dvr.sync(now)
+    rec = db.one("SELECT * FROM recordings")
+    config.update({"sports_record_leagues": []})
+    assert not sports_dvr.attach(rec, [])
+    sports_dvr.sync(now)
+    assert not db.rows("SELECT * FROM recordings")
+
+
 def test_postponed_favorite_without_channel_is_only_a_status_alert():
     now = int(time.time())
     _store({**_game(1, "nfl", now + 300, {**EAGLES, "id": "21"}, COWBOYS, "post"), "notice": "Postponed"})
@@ -276,6 +330,52 @@ def test_postponed_favorite_without_channel_is_only_a_status_alert():
     config.update({"sports_status_alerts": True})
     alert, = sports.favorite_alerts(now)
     assert alert["event"]["notice"] == "Postponed" and not alert["ch"]
+
+
+def test_sports_dvr_final_and_extension_limit():
+    stop = int(time.time())
+    ev = _game(1, "nfl", stop - 7200, EAGLES, COWBOYS, "in")
+    _store(ev)
+    rec = dvr.schedule(5, stop - 7200, stop)
+    rec["sports_link"] = {"event_id": ev["id"], "scheduled_stop": stop}
+    assert sports_dvr.deadline(rec, stop - 60, 180) == stop
+    assert sports_dvr.deadline(rec, stop, 180) > stop
+    assert sports_dvr.deadline(dict(rec), stop + 7200, 180) == stop + 7200 + 180
+    db.run("UPDATE sports_events SET data=?", (json.dumps({**ev, "state": "post"}),))
+    assert sports_dvr.deadline(rec, stop + 300, 180) == stop + 480
+    assert sports_dvr.deadline(rec, stop + 480, 180) == stop + 480
+
+
+def test_sports_capture_keeps_one_tuner_through_overtime(monkeypatch, tmp_path):
+    stop = int(time.time()) + 60
+    ev = _game(1, "nfl", stop - 7200, EAGLES, COWBOYS, "in")
+    _store(ev)
+    rec = dvr.schedule(5, stop - 7200, stop)
+    rec["sports_link"] = {"event_id": ev["id"], "scheduled_stop": stop}
+    db.run("UPDATE recordings SET status='recording' WHERE id=?", (rec["id"],))
+    clock, deadlines, joins = [stop - 60], [], []
+    config.update({"dvr_pad_after": 120})
+
+    class Sub:
+        tuner = type("T", (), {"error": lambda self: ""})()
+
+        def close(self):
+            pass
+
+    def capture(sub, path, until):
+        deadlines.append(until)
+        clock[0] = until
+        if until > stop:
+            db.run("UPDATE sports_events SET data=?", (json.dumps({**ev, "state": "post"}),))
+        return True
+
+    monkeypatch.setattr(dvr.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dvr.tuner, "join", lambda *args, **kwargs: joins.append(args) or Sub())
+    monkeypatch.setattr(dvr, "_capture", capture)
+    monkeypatch.setattr(dvr, "_finish_file", lambda *args, **kwargs: None)
+    dvr._record(rec, [{"url": "http://s"}], tmp_path / "game")
+    assert deadlines == [stop, stop + 30, stop + 150]
+    assert len(joins) == 1
 
 
 def test_spoiler_protection_invalidates_cached_alerts_and_hides_stats():
