@@ -196,3 +196,33 @@ def test_a_new_empty_playlist_is_just_empty(monkeypatch):
     sid = sources.add_source("p", "m3u", "http://x/list.m3u")
     assert _refresh(monkeypatch, sid, []) == {}
     assert db.one("SELECT status FROM sources WHERE id=?", (sid,))["status"] == "ok: 0 channels"
+
+
+# ---------------------------------------------------------------- groups a playlist adds later
+def test_a_group_added_to_a_playlist_later_starts_unticked(monkeypatch):
+    sid = sources.add_source("p", "m3u", "http://x/list.m3u")
+    first = _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News"), _e("ESPN", "http://s/2.ts", "Sports")])
+    assert len(first) == 2                                       # the first scan shows everything
+    db.run("UPDATE streams SET seen_at=seen_at-60")
+    after = _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News"), _e("ESPN", "http://s/2.ts", "Sports"),
+                                        _e("BBC", "http://s/3.ts", "UK")])
+    assert sorted(after) == ["http://s/1.ts", "http://s/2.ts"]   # the new group's channel isn't added
+    assert {g["name"]: g["hidden"] for g in sources.groups(sid)["groups"]} == {"News": False, "Sports": False, "UK": True}
+    sources.set_hidden_groups(sid, [])                           # ticked: stays ticked at the next scan
+    db.run("UPDATE streams SET seen_at=seen_at-60")
+    after = _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News"), _e("BBC", "http://s/3.ts", "UK")])
+    assert sorted(after) == ["http://s/1.ts", "http://s/3.ts"]
+    db.run("UPDATE streams SET seen_at=seen_at-60")              # a group the provider dropped for a scan comes back ticked
+    after = _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News"), _e("ESPN", "http://s/2.ts", "Sports"),
+                                        _e("BBC", "http://s/3.ts", "UK")])
+    assert len(after) == 3
+
+
+def test_groups_known_before_the_update_are_not_taken_as_new(monkeypatch):
+    sid = sources.add_source("p", "m3u", "http://x/list.m3u")
+    _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News")])
+    db.run("DELETE FROM meta WHERE k=?", (f"seen_groups_{sid}",))  # scanned by a version that didn't remember them
+    db.run("UPDATE streams SET seen_at=seen_at-60")
+    after = _refresh(monkeypatch, sid, [_e("CNN", "http://s/1.ts", "News"), _e("BBC", "http://s/3.ts", "UK")])
+    assert list(after) == ["http://s/1.ts"]
+    assert sources.hidden_groups(db.one("SELECT * FROM sources WHERE id=?", (sid,))) == {"UK"}

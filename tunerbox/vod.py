@@ -304,7 +304,6 @@ def _store(src, kinds, rows):
     """Replace a playlist's titles of these kinds. Titles in unticked categories are kept but marked hidden.
     -> how many are shown."""
     steps = Steps()
-    hidden = hidden_cats(_source(src["id"]) or src)      # as it is now: it may have changed while the list downloaded
     now, counts, kept = int(time.time()), {}, []
     # a provider can list a title twice (the same stream_id, a different poster): only the last one is kept (it's
     # the one that would end up saved anyway), so it isn't counted twice or written again on every refresh
@@ -313,11 +312,16 @@ def _store(src, kinds, rows):
     for r in rows:
         k = (r["kind"], r.get("category") or "")
         counts[k] = counts.get(k, 0) + 1
+    q = ",".join("?" * len(kinds))
+    listed_cats = set(counts) | {(r["kind"], r["name"]) for r in db.rows(      # with the empty ones _early_cats listed
+        f"SELECT kind, name FROM vod_cats WHERE source_id=? AND kind IN ({q})", (src["id"], *kinds))}
+    hidden = _hide_new_cats(src, kinds, listed_cats)
+    for r in rows:
+        k = (r["kind"], r.get("category") or "")
         kept.append({**_BLANK, **r, "search": fold(r["name"]), "source_id": src["id"], "seen_at": now,
                      "hidden": int(k in hidden)})
     listed = {r["id"] for r in kept}
     steps.lap("names")
-    q = ",".join("?" * len(kinds))
     with db.conn() as c:
         c.execute(f"DELETE FROM vod_cats WHERE source_id=? AND kind IN ({q})", (src["id"], *kinds))
         c.executemany("INSERT OR REPLACE INTO vod_cats(source_id, kind, name, count) VALUES (?,?,?,?)",
@@ -346,6 +350,33 @@ def _store(src, kinds, rows):
     _changed()
     log.info("On Demand %s %s: saved %d titles in %s", src["name"], "+".join(kinds), len(kept), steps)
     return sum(1 for r in kept if not r["hidden"])
+
+
+def _hide_new_cats(src, kinds, cats):
+    """As sources.hide_new_groups: a category a playlist lists for the first time starts unticked, except on
+    the first read of that kind (nothing seen yet), which shows everything. cats: the (kind, name)s listed now.
+    -> the hidden categories as they are now (Setup may have changed them while the list downloaded)."""
+    cur = _source(src["id"]) or src
+    hidden = hidden_cats(cur)
+    key = f"vod_seen_{src['id']}"
+    try:
+        seen = db.get_meta(key)
+        seen = {(k, n) for k, n in json.loads(seen)} if seen is not None else None
+    except (ValueError, TypeError):
+        seen = None
+    if seen is None:            # from before this was remembered: the categories of the titles read last time
+        seen = {(r["kind"], r["category"] or "") for r in
+                db.rows("SELECT DISTINCT kind, category FROM vod_titles WHERE source_id=?", (src["id"],))}
+    new = set()
+    for kind in kinds:
+        if any(s[0] == kind for s in seen):
+            new |= {c for c in cats if c[0] == kind and c not in seen and c not in hidden}
+    if new:
+        hidden |= new
+        db.run("UPDATE sources SET vod_hidden=? WHERE id=?", (json.dumps(sorted(hidden)), src["id"]))
+        log.info("On Demand %s: %d new categories left unticked", src["name"], len(new))
+    db.set_meta(key, json.dumps(sorted(seen | set(cats))))
+    return hidden
 
 
 def clear(source_id, kinds=KINDS):

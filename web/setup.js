@@ -692,8 +692,8 @@ async function openGroups(id, vod = "") {
   const tags = vod === "tags";
   $("gr-title").textContent = tags ? `On Demand languages and labels in ${d.source.name}` : `${vod ? `${what} categories` : GR.chans ? "Channels" : "Channel groups"} in ${d.source.name}`;
   $("gr-sub").textContent = tags ? "Most providers put a label in front of every title: a language (EN, DE, FR), a language and quality (4K-EN) or a platform (NF = Netflix, D+ = Disney+). Tick the ones you want. Labels the provider adds later start unticked."
-    : vod ? `Untick a category to leave its ${these} out of On Demand.`
-    : GR.chans ? "Untick a channel to leave it out of TunerBox." : "Untick a group to leave its channels out of TunerBox.";
+    : vod ? `Untick a category to leave its ${these} out of On Demand. Categories the provider adds later start unticked.`
+    : GR.chans ? "Untick a channel to leave it out of TunerBox." : "Untick a group to leave its channels out of TunerBox. Groups the playlist adds later start unticked.";
   $("gr-search").placeholder = tags ? "Search labels…" : vod ? "Search categories…" : GR.chans ? "Search channels…" : "Search groups…";
   $("gr-th").textContent = tags ? "Label · example" : vod ? "Category" : GR.chans ? "Channel" : "Group"; $("gr-th-n").textContent = vod ? "Titles" : "Channels";
   $("gr-region").classList.toggle("hidden", tags || GR.chans);

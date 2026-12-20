@@ -519,12 +519,12 @@ def refresh_source(src):
             return 0
 
     rx = exclude_regex(src)
-    hidden = hidden_groups(src)
     now = int(time.time())
     all_groups = {}
     for it in items:
         unit = it.get("label") or it["grp"] or ""
         all_groups[unit] = all_groups.get(unit, 0) + 1
+    hidden = hide_new_groups(src, all_groups)
     kept = [it for it in items if not left_out(it, hidden, rx)]
     keys = stream_keys(src, kept)
     seen = set(keys)
@@ -611,6 +611,34 @@ def hidden_groups(src):
         return set(json.loads(src.get("hidden_groups") or "[]"))
     except ValueError:
         return set()
+
+
+def hide_new_groups(src, names):
+    """A group a playlist lists for the first time starts unticked: the person picks what they watch, and a
+    provider adding a group shouldn't add its channels behind their back. The first scan of a playlist (nothing
+    seen yet) shows everything, as before. Every name ever listed is remembered (in meta, so the database
+    stays as other TunerBox versions expect it), so a group a provider drops for a scan and lists again keeps
+    the tick it had. An antenna's channels are left alone. -> the hidden groups, as they are now."""
+    cur = db.one("SELECT * FROM sources WHERE id=?", (src["id"],)) or src     # Setup may have changed it meanwhile
+    hidden = hidden_groups(cur)
+    if src["type"] == "hdhomerun":
+        return hidden
+    key = f"seen_groups_{src['id']}"
+    try:
+        seen = db.get_meta(key)
+        seen = set(json.loads(seen)) if seen is not None else None
+    except (ValueError, TypeError):
+        seen = None
+    if seen is None:            # from before this was remembered: the groups the last scan found
+        seen = {r["grp"] for r in db.rows("SELECT grp FROM source_groups WHERE source_id=?", (src["id"],))}
+    rx = exclude_regex(cur)
+    new = {g for g in names if g not in seen and g not in hidden and not (rx and rx.search(g))} if seen else set()
+    if new:
+        hidden |= new
+        db.run("UPDATE sources SET hidden_groups=? WHERE id=?", (json.dumps(sorted(hidden)), src["id"]))
+        log.info("Source %s: %d new group(s) left unticked: %s", src["name"], len(new), ", ".join(sorted(new)[:10]))
+    db.set_meta(key, json.dumps(sorted(seen | set(names))))
+    return hidden
 
 
 def groups(source_id):

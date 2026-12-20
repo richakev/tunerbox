@@ -1107,3 +1107,18 @@ def test_small_image_same_picture_from_several_threads(monkeypatch, tmp_path):
     assert not errors
     assert len(got) == 4 and len(set(got)) == 1 and got[0].read_bytes() == b"\xff\xd8jpeg"
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_category_added_later_starts_unticked(xtream, monkeypatch):
+    sid, _ = xtream
+    more = {**XTREAM, "get_vod_categories": XTREAM["get_vod_categories"] + [{"category_id": "3", "category_name": "Westerns"}],
+            "get_vod_streams": XTREAM["get_vod_streams"] + [{"stream_id": 13, "name": "Shane", "category_id": "3"}],
+            "get_series_categories": XTREAM["get_series_categories"] + [{"category_id": "6", "category_name": "Empty"}]}
+    monkeypatch.setattr(sources, "xtream_api", lambda src, action=None, **p: more[action])
+    vod.refresh_xtream(db.one("SELECT * FROM sources WHERE id=?", (sid,)))
+    assert {g["name"]: g["hidden"] for g in vod.cats(sid)["groups"]} == {"Adult": False, "Mystery": False, "Westerns": True}
+    assert vod.counts()["movie"]["total"] == 3                    # Shane is read but not shown
+    assert vod.hidden_cats(db.one("SELECT * FROM sources WHERE id=?", (sid,))) == {("movie", "Westerns"), ("series", "Empty")}
+    vod.set_hidden(sid, [])                                        # ticked: stays ticked after the next read
+    vod.refresh_xtream(db.one("SELECT * FROM sources WHERE id=?", (sid,)))
+    assert vod.counts()["movie"]["total"] == 4
