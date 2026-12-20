@@ -69,13 +69,7 @@ async function loadPlaces() {
 function placeEntries(ch) {
   const g = S.places && S.places.key === gsKey(ch) && S.places.game;
   if (!g) return [];
-  const go = (fn) => () => { closeDialog(); fn(); };
-  const chans = gameChans(g).filter((c) => ch.feed || c.number !== ch.number).map((c) => ({
-    html: `<span class="badge ch">CH</span> <span>${c.number} ${esc(c.label || c.name)}</span>`,
-    act: go(() => { const i = S.byNum.get(c.number); tune(i); if (g.feeds[0]) S.gameFeed = { idx: i, feed: g.feeds[0], until: g.stop || 0 }; }) }));
-  const fs = gameFeeds(g).filter((f) => f.key !== ch.feed).map((f) => ({ live: f.status === "ok",
-    html: `${feedBadge(f)} <span>${esc(clip(f.name, 64))}</span>`, right: esc(f.group || ""), act: go(() => playFeed(f)) }));
-  return [...fs.filter((o) => o.live), ...chans, ...fs.filter((o) => !o.live)];
+  return gamePlaces(g, ch);
 }
 // a lineup channel with backup feeds is on, or a game that other channels / event feeds show too:
 // the menu offers to switch between them

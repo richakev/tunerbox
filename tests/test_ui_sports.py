@@ -48,7 +48,10 @@ def _data(now, kinds=True):
 def _js():
     js = bundle.tv_js()
     end = js.rindex("})();")
-    return js[:end] + "window.__sp = { S, openSports, sportsKey, SP, RM, loadGameAlerts, HM, homeRows, homeLoad, homeKey };\n" + js[end:]
+    return js[:end] + """window.__sp = { S, openSports, sportsKey, SP, RM, loadGameAlerts, HM, homeRows, homeLoad,
+        homeKey, pickGame, gamePlaces, notePlaceFailure, nextGamePlace,
+        mockPlayback: () => { playFeed = (f) => window.played.push(f.key); tune = (i) => window.played.push(i); } };
+    """ + js[end:]
 
 
 class Server:
@@ -102,9 +105,10 @@ def browser():
         b.close()
 
 
-def _open(browser, srv):
-    pg = browser.new_page(viewport={"width": 1280, "height": 720})
-    pg.route("**/*", srv)
+def _open(browser, srv, pg=None):
+    if pg is None:
+        pg = browser.new_page(viewport={"width": 1280, "height": 720})
+        pg.route("**/*", srv)
     pg.goto(BASE + "/")
     pg.wait_for_function("window.__sp")
     pg.evaluate(f"""() => {{
@@ -118,6 +122,49 @@ def _open(browser, srv):
 
 def rail(pg):
     return pg.evaluate("[...document.querySelectorAll('#sp-rail .sp-ri .sp-rn')].map((e) => e.textContent)")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_game_failover_is_opt_in_and_does_not_loop(browser, enabled):
+    data = _data(int(time.time()))
+    game = data["on_now"][0]
+    game["ch"].update(rank=1)
+    game["feeds"] = [{"name": key, "key": key, "rank": rank} for key, rank in [("first", 0), ("last", 2)]]
+    pg = _open(browser, Server(data))
+    played = pg.evaluate("""([g, enabled]) => {
+        const m = window.__sp;
+        window.played = []; m.mockPlayback(); m.S.mode = "live"; m.S.settings = {sports_failover: enabled};
+        m.pickGame(g, true);
+        for (const key of ["feed:first", "feed:first", "ch:5", "feed:last"]) m.nextGamePlace(key);
+        return window.played;
+    }""", [game, enabled])
+    assert played == (["first", 1, "last"] if enabled else ["first"])
+    pg.close()
+
+
+def test_ranked_game_picker_demotes_failed_feed_then_recovers(browser):
+    data = _data(int(time.time()))
+    game = data["on_now"][0]
+    game["ch"].update(rank=1, signal="unknown")
+    game["feeds"] = [{"name": "Arena", "key": "a", "signal": "ok", "quality": "4K", "rank": 0},
+                     {"name": "Backup", "key": "b", "signal": "dead", "rank": 2}]
+    pg = _open(browser, Server(data))
+    pg.evaluate("g => { window.game = g; window.__sp.pickGame(g); }", game)
+    first = pg.locator("#dlg-list li.sel")
+    assert "Arena" in first.inner_text() and "Suggested · 4K · Online" in first.inner_text()
+    pg.evaluate("""() => {
+        const t = Date.now();
+        Date.now = () => t;
+        window.__sp.notePlaceFailure("feed:a");
+        window.__sp.pickGame(window.game);
+        window.advance = () => { Date.now = () => t + 301000; };
+    }""")
+    assert "C5" in first.inner_text()
+    assert "Recently failed" in pg.locator("#dlg-list li").last.inner_text()
+    pg.evaluate("() => { window.advance(); window.__sp.pickGame(window.game); }")
+    assert "Arena" in first.inner_text()
+    assert pg.evaluate("window.__sp.gamePlaces(window.game, {feed: 'a'}).length") == 2
+    pg.close()
 
 
 def test_home_shows_other_rows_first_and_preserves_selection(browser):

@@ -168,8 +168,9 @@ async function runSearch() {
   if (!items.length) $("s-list").innerHTML = '<li class="msg">Nothing on now matches. Try fewer letters.</li>';
 }
 function feedRow(f) {
-  return { title: f.name, sub: f.group || "", logo: f.logo, badge: f.kind === "ppv" ? "PPV" : f.status === "ok" ? "LIVE" : "",
-           live: f.status === "ok",
+  const online = (f.signal || f.status) === "ok";
+  return { title: f.name, sub: f.group || "", logo: f.logo, badge: f.kind === "ppv" ? "PPV" : online ? "ONLINE" : "",
+           live: online,
            cmd: { type: "feed", feed: { key: f.key, name: f.name, kind: f.kind, logo: f.logo || "", group: f.group || "" } } };
 }
 
@@ -187,11 +188,13 @@ async function loadSports() {
       const feeds = p.feeds || (p.feed ? [p.feed] : []), fb = feeds[0] && feedRow(feeds[0]).cmd.feed;
       // a scoreboard game is just its teams ("Iona Gaels at Hofstra Pride"), the rest as the guide lists it
       const title = (p.event && p.matchup) || p.title + (p.ch && p.event && p.subtitle ? `: ${p.subtitle}` : "");
+      const details = (o, label) => [o.rank === 0 && o.signal !== "dead" ? "Suggested" : "", o.side, o.quality,
+        o.signal === "ok" ? "Online" : o.signal === "dead" ? "No signal" : "", label].filter(Boolean).join(" · ");
       const chans = (p.ch ? [p.ch, ...(p.also || [])] : []).map((c) => ({
-        title: `${c.number} ${c.label || c.name}`, sub: title, logo: c.logo, badge: "CH",
+        title: `${c.number} ${c.label || c.name}`, sub: details(c, title), logo: c.logo, badge: "CH", rank: c.rank ?? 1,
         cmd: { type: "tune", number: c.number, ...(fb ? { feed: fb, until: p.stop } : {}) } }));      // no signal: the TV tries the first feed
-      const fs = feeds.map((f) => ({ ...feedRow(f), sub: [f.group, f.status === "ok" ? "live now" : ""].filter(Boolean).join(" · ") }));
-      const opts = [...fs.filter((o) => o.live), ...chans, ...fs.filter((o) => !o.live)], more = opts.length - 1;
+      const fs = feeds.map((f) => ({ ...feedRow(f), sub: details(f, f.group), rank: f.rank ?? (f.status === "ok" ? 0 : 2) }));
+      const opts = [...chans, ...fs].sort((a, b) => a.rank - b.rank), more = opts.length - 1;
       const where = p.ch ? `${p.ch.number} ${p.ch.label || p.ch.name}` : feeds[0].group || feeds[0].name;
       const row = { ...opts[0], title, sub: [where + (more > 0 ? ` + ${more} more` : ""), score].filter(Boolean).join(" · "),
                     badge: "ON NOW", live: true, logo: p.ch ? p.ch.logo : feeds[0].logo };

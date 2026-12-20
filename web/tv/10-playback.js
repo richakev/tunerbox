@@ -148,6 +148,7 @@ function fillCache(p, secs, then) {
 function tune(idx, alt = 0, direct = false) {
   if (idx < 0 || idx >= S.channels.length) return;
   if (!direct && mvRoute({ idx })) return;
+  if (!direct) S.gameRoute = null;
   clearTimeout(S.stepTimer); S.pendingIdx = undefined;
   vodLeave(); recLeave();        // leaving a movie or a recording: its position is saved
   const ch = S.channels[idx];
@@ -168,6 +169,7 @@ function tune(idx, alt = 0, direct = false) {
 // event / PPV feed: no channel number, no backups; Last/Back returns to the channel you were on
 function playFeed(f, direct = false) {
   if (!direct && mvRoute({ feed: f })) return;
+  if (!direct) S.gameRoute = null;
   vodLeave();
   if (S.idx >= 0 && !S.feedCh) S.lastIdx = S.idx;
   const ch = { number: "", badge: f.kind === "ppv" ? "PPV" : "LIVE", name: f.name, label: f.name, logo: f.logo || "",
@@ -177,6 +179,8 @@ function playFeed(f, direct = false) {
   destroyPlayer(); hideStatic(); showBanner(); placesSoon();
   const fail = () => {
     if (S.feedCh !== ch) return;
+    notePlaceFailure(`feed:${f.key}`);
+    if (nextGamePlace(`feed:${f.key}`)) return;
     destroyPlayer();
     showStatic(ch.badge, "Event not on right now", `${ch.name}: this feed only carries video while the event is live. Press Last to go back.`);
     explainBusy({ key: f.key }, ch.badge, () => S.feedCh === ch);
@@ -282,7 +286,9 @@ function playHls(ch, alt, onFail, again) {
 function failOver(idx, alt) {
   if (S.feedCh || S.idx !== idx || S.alt !== alt) return;
   const ch = S.channels[idx];
+  if (alt >= (ch.alts || 0)) notePlaceFailure(`ch:${ch.number}`);
   if (alt < (ch.alts || 0)) { toast(`Trying backup feed ${alt + 2}…`); tune(idx, alt + 1, true); }
+  else if (nextGamePlace(`ch:${ch.number}`)) return;
   else if (S.gameFeed && S.gameFeed.idx === idx && now() < S.gameFeed.until) {
     // tuned for a game that an event feed carries too (Sports screen): watch it there instead
     const f = S.gameFeed.feed; S.gameFeed = null;

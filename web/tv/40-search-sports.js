@@ -25,21 +25,102 @@ function pickProgram(p) {
 const gameChans = (p) => (p.ch ? [p.ch, ...(p.also || [])] : []).filter((c) => S.byNum.has(c.number));
 const gameFeeds = (p) => p.feeds || (p.feed ? [p.feed] : []);
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+const placeFailures = new Map();
+const placeHistory = new Map();
+try {
+  for (const [key, entry] of JSON.parse(localStorage.getItem("tb.broadcastHistory") || "[]")) {
+    if (entry.until > now()) placeHistory.set(key, entry);
+  }
+} catch (e) { console.warn("Could not load broadcast history", e); }
+function placePenalty(key) {
+  const entry = placeHistory.get(key);
+  return entry && entry.until > now() ? entry.points : 0;
+}
+function trackPlace(key, points) {
+  placeHistory.delete(key);
+  placeHistory.set(key, { points: Math.min(points, 10), until: now() + 7 * 86400 });
+  if (placeHistory.size > 100) placeHistory.delete(placeHistory.keys().next().value);
+  try { localStorage.setItem("tb.broadcastHistory", JSON.stringify([...placeHistory])); }
+  catch (e) { console.warn("Could not save broadcast history", e); }
+}
+function notePlaceFailure(key) {
+  const t = now();
+  for (const [k, until] of placeFailures) if (until <= t) placeFailures.delete(k);
+  placeFailures.set(key, t + 300);
+  if (S.gameRoute?.key === key) trackPlace(key, placePenalty(key) + 2);
+}
+function nextGamePlace(key) {
+  const route = S.gameRoute;
+  if (!S.settings?.sports_failover || !route || route.key !== key || route.until <= now() || S.mode !== "live" || mvOn()) return false;
+  while (route.remaining.length) {
+    const next = route.remaining.shift();
+    if (placeFailures.get(next.key) > now() || (next.channel && !S.byNum.has(next.item.number))) continue;
+    route.key = next.key;
+    route.played = 0;
+    toast(`Signal lost. Trying ${next.item.name}…`, 4000);
+    if (next.channel) tune(S.byNum.get(next.item.number), 0, true);
+    else playFeed(next.item, true);
+    return true;
+  }
+  return false;
+}
+video.addEventListener("playing", () => {
+  const route = S.gameRoute;
+  if (!route || S.mode !== "live" || mvOn() || route.until <= now()) return;
+  if (!route.played) {
+    route.played = now();
+    setTimeout(() => {
+      if (route === S.gameRoute && S.mode === "live" && route.played && now() - route.played >= 60 && !video.paused
+          && placePenalty(route.key)) trackPlace(route.key, placePenalty(route.key) - 1);
+    }, 61000);
+  }
+});
+video.addEventListener("waiting", () => {
+  const route = S.gameRoute, t = now();
+  if (!route?.played || S.mode !== "live" || mvOn() || route.until <= t || video.seeking || t - route.played < 10) return;
+  if (t - (route.lastWait || 0) > 10) {
+    route.lastWait = t;
+    trackPlace(route.key, placePenalty(route.key) + 1);
+  }
+});
+function gamePlaces(p, current = null) {
+  const go = (fn) => () => { closeDialog(); if (!current) closePanels(); fn(); };
+  const feeds = gameFeeds(p).filter((f) => !current || f.key !== current.feed);
+  const chans = gameChans(p).filter((c) => !current || current.feed || c.number !== current.number);
+  const places = [...chans, ...feeds].map((item) => {
+    const channel = item.number != null;
+    const key = channel ? `ch:${item.number}` : `feed:${item.key}`;
+    const failed = placeFailures.get(key) > now();
+    // Older servers don't rank options: keep checked feeds ahead of channels.
+    const rank = item.rank ?? (channel ? 1 : item.status === "ok" ? 0 : 2);
+    return { item, channel, key, failed, rank, unreliable: placePenalty(key) >= 3 };
+  }).sort((a, b) => a.failed - b.failed || (a.item.signal === "dead") - (b.item.signal === "dead")
+    || a.unreliable - b.unreliable || a.rank - b.rank);
+  const backup = places.find((o) => !o.channel && !o.failed);
+  return places.map(({ item, channel, key, failed, unreliable }, i) => {
+    const signal = failed ? "Recently failed" : unreliable ? "Unstable" : item.signal === "ok" ? "Online" : item.signal === "dead" ? "No signal" : "";
+    const recommended = !i && places.length > 1 && item.rank != null && !failed && item.signal !== "dead";
+    const right = [recommended ? "Suggested" : "", item.side, item.quality, signal].filter(Boolean).join(" · ");
+    const badge = channel ? '<span class="badge ch">CH</span>' : item.signal ? `<span class="badge">${item.kind === "ppv" ? "PPV" : "EVENT"}</span>` : feedBadge(item);
+    const label = channel ? `${item.number} ${item.label || item.name}` : clip(item.name, 64);
+    return { html: `${badge} <span>${esc(label)}</span>`, right: esc(right || item.group || ""),
+      act: go(() => {
+        if (channel) tune(S.byNum.get(item.number));
+        else playFeed(item);
+        if (mvOn()) return;
+        const auto = S.settings?.sports_failover;
+        S.gameRoute = { key, until: p.stop || 0, remaining: auto ? places.filter((o) => o.key !== key && !o.failed) : [] };
+        S.gameFeed = !auto && channel && backup ? { idx: S.byNum.get(item.number), feed: backup.item, until: p.stop || 0 } : null;
+      }) };
+  });
+}
 function pickGame(p, direct = false) {
-  const n0 = now(), feeds = gameFeeds(p);
+  const n0 = now();
   if (p.ch && !(p.start <= n0 && n0 < p.stop)) { pickProgram(p); return; }      // not on yet: record / remind
-  const go = (fn) => () => { closeDialog(); closePanels(); fn(); };
-  const chans = gameChans(p).map((c) => ({
-    html: `<span class="badge ch">CH</span> <span>${c.number} ${esc(c.label || c.name)}</span>`,
-    // no signal there: the first feed is tried by itself (failOver)
-    act: go(() => { const i = S.byNum.get(c.number); tune(i); if (feeds[0]) S.gameFeed = { idx: i, feed: feeds[0], until: p.stop }; }) }));
-  const fs = feeds.map((f) => ({ live: f.status === "ok", html: `${feedBadge(f)} <span>${esc(clip(f.name, 64))}</span>`,
-                                 right: esc(f.group || ""), act: go(() => playFeed(f)) }));
-  // feeds that were checked and are live, then the channels, then the feeds nobody has checked
-  const opts = [...fs.filter((o) => o.live), ...chans, ...fs.filter((o) => !o.live)];
-  if (!opts.length) { toast(`Channel ${p.ch.number} is not available`); return; }
+  const opts = gamePlaces(p);
+  if (!opts.length) { toast("No channel or feed is available"); return; }
   if (opts.length === 1 || direct) { opts[0].act(); return; }
-  openDialog(p.event ? p.event.name : p.title, `${opts.length} places have this game. If one doesn't work, try the next.`, opts);
+  openDialog(p.event ? p.event.name : p.title, `${opts.length} options. Online means the stream responded, not that the game is confirmed.`, opts);
 }
 const progHtml = (p, badge) => `${badge} <span>${esc(p.title)}${p.subtitle ? ` <small>· ${esc(p.subtitle)}</small>` : ""}</span>`;
 function feedBadge(f) {

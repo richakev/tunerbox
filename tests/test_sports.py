@@ -241,6 +241,24 @@ def _channel(n, name, programs):
                (f"gn:{n}", start, stop, title, subtitle, category))
 
 
+@pytest.mark.parametrize("offset", [-600, 3600])
+def test_same_guide_title_keeps_distinct_games(monkeypatch, offset):
+    now = int(time.time())
+    start = now + offset
+    for n in (5, 6, 7):
+        _channel(n, f"Sports {n}", [(start, start + 7200, "College Football", "", "Sports")])
+    state = "in" if offset < 0 else "pre"
+    _store(_game(1, "ncaaf", start, OSU, MICHIGAN, state),
+           _game(2, "ncaaf", start, MSU, MICHIGAN, state))
+    guide.invalidate()
+    matches = {("gn:5", start): "ncaaf:1", ("gn:6", start): "ncaaf:2", ("gn:7", start): "ncaaf:1"}
+    monkeypatch.setattr(scoreboard, "match_programs", lambda *args, **kwargs: matches)
+    rows = sports.overview()["on_now" if offset < 0 else "upcoming"]
+    assert [p["event"]["id"] for p in rows] == ["ncaaf:1", "ncaaf:2"]
+    if offset < 0:
+        assert [c["number"] for c in rows[0]["also"]] == [7]
+
+
 def test_numbered_events_are_searchable_but_empty_slots_are_not():
     sid = db.run("INSERT INTO sources(name, type, url) VALUES ('p', 'm3u', 'http://x')")
     for name in ("UFC 310", "WrestleMania 41", "ESPN+ 12", "PPV Event 03", "UFC 01"):
@@ -248,6 +266,37 @@ def test_numbered_events_are_searchable_but_empty_slots_are_not():
                (name, sid, name))
     guide.invalidate()
     assert {f["name"] for f in sports.search("PPV")["feeds"]} == {"UFC 310", "WrestleMania 41"}
+
+
+def test_watch_options_rank_before_cutoff_and_keep_guide_channel():
+    now = int(time.time())
+    title = "Dallas Cowboys at Philadelphia Eagles"
+    for n in (5, 6):
+        _channel(n, f"FOX {n}", [(now - 300, now + 3600, "NFL Football", title, "Sports")])
+    db.run("UPDATE streams SET status='dead', checked_at=? WHERE key='k5'", (now,))
+    sid = db.one("SELECT id FROM sources")["id"]
+    other = db.run("INSERT INTO sources(name, type, url, priority) VALUES ('Other', 'm3u', 'http://x', 1)")
+    for key, label, source, status, age in [
+        ("stale", "English 4K", sid, "ok", 3600),
+        ("spanish", "Español 4K", sid, "ok", 10),
+        ("secondary", "English 4K", other, "ok", 10),
+        ("hd", "English HD", sid, "ok", 10),
+        ("best", "English FHD", sid, "ok", 10),
+        *[(f"bad{i}", "4K", sid, "dead", 10) for i in range(9)],
+    ]:
+        db.run("INSERT INTO streams(key, source_id, name, url, grp, status, checked_at) VALUES (?, ?, ?, 'http://f', 'NFL PPV', ?, ?)",
+               (key, source, f"{title} | {label}", status, now - age))
+    _store(_game(1, "nfl", now - 300, EAGLES, COWBOYS, "in"))
+    guide.invalidate()
+    game = sports.overview("now")["on_now"][0]
+    assert game["ch"]["number"] == 5
+    assert game["also"][0]["rank"] < game["ch"]["rank"]
+    assert game["feed"]["key"] == "best" and game["feed"]["rank"] == 0
+    assert [f["key"] for f in game["feeds"][:5]] == ["best", "hd", "secondary", "spanish", "stale"]
+    assert len(game["feeds"]) == 8
+    assert game["feeds"][4]["signal"] == "unknown"
+    assert game["feeds"][5]["signal"] == "dead"
+    assert "rank" not in sports.event_groups()[0]["feeds"][0]
 
 
 def test_scoreboard_games_in_overview():
@@ -635,6 +684,17 @@ def test_kept_sports_listings_are_shared_by_the_tabs_and_not_changed_by_them():
     sports.overview("up")
     assert sports._sr_cache["entry"][6] == rows and "ch" not in rows[0] and "sport" not in rows[0]
     assert "genres" not in _one and "channel" not in _one             # the answer's keys are as they were
+
+
+def test_overview_reads_streams_once_and_respects_region_changes(monkeypatch):
+    calls = []
+    row = {"key": "f1", "name": "UFC 310", "grp": "US| PPV", "logo": "", "status": "ok", "checked_at": 0, "src_type": "m3u"}
+    monkeypatch.setattr(sports, "_event_rows", lambda: calls.append(1) or [row])
+    monkeypatch.setitem(sports._groups_cache, "data", None)
+    assert sports.overview()["groups"][0]["named"] == 1
+    assert len(calls) == 1
+    config.update({"sports_regions": "CA"})
+    assert sports.overview("ev")["groups"] == []
 
 
 def test_fight_feeds_are_worked_out_once_a_minute(monkeypatch):

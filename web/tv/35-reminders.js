@@ -64,7 +64,8 @@ function showReminder(r) {
   const seen = rmSeen(); seen.add(rmKey(r));
   try { localStorage.setItem("tb.reminded", JSON.stringify([...seen].slice(-100))); } catch (_) {}
   const ch = curCh();
-  if (S.mode === "live" && ch && (ch.feed ? r.game && ch.feed === (r.game.feed || {}).key : ch.number === r.number)) return;     // already watching it
+  if (S.mode === "live" && ch && (ch.feed ? r.game && gameFeeds(r.game).some((f) => f.key === ch.feed)
+    : ch.number === r.number || (r.game && gameChans(r.game).some((c) => c.number === ch.number)))) return;
   RM.shown = r;
   const n0 = now();
   $("rm-kind").textContent = r.kind || (r.game ? `⭐ ${r.game.event.fav.join(" & ")}` : "🔔 Reminder");

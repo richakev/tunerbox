@@ -19,6 +19,7 @@ from rapidfuzz import fuzz, process
 
 from . import config, db, epg, fightdb, guide, probe, scoreboard, timing
 from .text import is_foreign, norm
+from .sports_ranking import rank_places
 
 log = logging.getLogger("tunerbox.sports")
 
@@ -252,6 +253,10 @@ def _chan_out(c):
     return {"number": c["number"], "name": c["name"], "label": c["label"], "logo": c["logo"]}
 
 
+_PROGRAMS_WITH_GENRES = """SELECT p.*, COALESCE(g.genres, '') AS genres
+                           FROM programs p LEFT JOIN program_genres g USING (channel, start)"""
+
+
 def _sport_programs(start, stop, evs=(), later=True):
     """Guide listings that are sports (by category) or carry one of the scoreboard games `evs`.
     With games, listings that ended in the last few hours come back too: a game can run long.
@@ -266,14 +271,13 @@ def _sport_programs(start, stop, evs=(), later=True):
     hi = stop if later else start + 1
     rows = [p for p in _sport_rows(by_epg, start, stop) if p["stop"] > start and p["start"] < hi]
     have = {(p["channel"], p["start"]) for p in rows}
-    missing = matched.keys() - have
-    if missing:
-        with db.conn() as con:      # matched games _sport_rows left out (no sports category, or already over)
-            for k in missing:
-                r = con.execute("SELECT * FROM programs WHERE channel=? AND start=?", k).fetchone()
-                if r:
-                    g = con.execute("SELECT genres FROM program_genres WHERE channel=? AND start=?", k).fetchone()
-                    rows.append({**dict(r), "genres": g[0] if g else ""})
+    missing = [k for k in matched if k not in have and k[1] < hi]
+    for i in range(0, len(missing), 400):
+        part = missing[i:i + 400]
+        values = ",".join(["(?,?)"] * len(part))
+        rows.extend(db.rows(f"WITH wanted(channel, start) AS (VALUES {values}) "
+                            f"{_PROGRAMS_WITH_GENRES} JOIN wanted USING (channel, start)",
+                            [v for pair in part for v in pair]))
     rows.sort(key=lambda p: p["start"])
     out = []
     for g in rows:                  # every one a sports listing (_sport_rows) or a matched game
@@ -307,24 +311,17 @@ def _sport_rows(by_epg, start, stop):
     if not (e and e[0] is base and e[1] == upd and e[2] == chans and time.time() - e[3] < SPORT_ROWS_TTL
             and e[4] <= start and stop <= e[5]):
         lo, hi = start - 3600, stop + 3600
-        keys, rows = list(by_epg), []
+        keys, sport = list(by_epg), []
         for i in range(0, len(keys), 400):          # only the lineup's channels, a few hundred at a time
             part = keys[i:i + 400]
-            rows += db.rows(f"SELECT * FROM programs WHERE channel IN ({','.join('?' * len(part))}) AND stop > ? AND start < ?",
-                            (*part, lo, hi))
-        genres = {(g["channel"], g["start"]): g["genres"] for g in db.rows(
-            "SELECT channel, start, genres FROM program_genres WHERE stop > ? AND start < ?", (lo, hi))}
-        sport = []
-        for p in rows:
-            g = {**p, "genres": genres.get((p["channel"], p["start"]), "")}
-            if is_sport_program(g):
-                sport.append(g)
+            rows = db.rows(f"{_PROGRAMS_WITH_GENRES} WHERE p.channel IN ({','.join('?' * len(part))}) "
+                           "AND p.stop > ? AND p.start < ?", (*part, lo, hi))
+            sport.extend(p for p in rows if is_sport_program(p))
         e = _sr_cache["entry"] = (base, upd, chans, time.time(), lo, hi, sport)
     return e[6]
 
 
 OVERRUN = 4 * 3600
-MAX_ALSO, MAX_FEEDS = 5, 8      # how many other channels / event feeds a game row offers
 
 
 def _one_per_game(progs, now):
@@ -339,7 +336,7 @@ def _one_per_game(progs, now):
         if ev:
             if ev["id"] in seen:
                 first = kept[ev["id"]]
-                if (p["start"] <= now < p["stop"] and first["start"] <= now and len(first["also"]) < MAX_ALSO
+                if (p["start"] <= now < p["stop"] and first["start"] <= now
                         and p["ch"]["number"] not in [first["ch"]["number"]] + [c["number"] for c in first["also"]]):
                     first["also"].append(p["ch"])
                 continue
@@ -361,11 +358,11 @@ def _one_per_game(progs, now):
 _finder_cache = {"key": None, "finder": None}
 
 
-def _feed_finder():
+def _feed_finder(rows):
     """Finds the event feed whose name has both teams of a game; a feed that's live right now first.
     Kept until a feed is added, renamed or changes status: indexing thousands of names is slow."""
-    feeds = [{**f, "kind": g["kind"]} for g in event_groups() for f in g["feeds"] if not f["slot"]]
-    key = tuple((f["key"], f["name"], f["status"]) for f in feeds)
+    feeds = [{**f, "kind": g["kind"]} for g in event_groups(rows) for f in g["feeds"] if not f["slot"]]
+    key = tuple((f["key"], f["name"], f["status"], f["group"], f["checked"], f["logo"]) for f in feeds)
     if _finder_cache["key"] != key:
         items = [(f, scoreboard.candidates(f["name"])) for f in feeds]
         items.sort(key=lambda ft: ft[0]["status"] != "ok")
@@ -374,20 +371,17 @@ def _feed_finder():
 
 
 def _game_feeds(finder, ev):
-    """The event feeds named after a game: ones checked live first, then the league's own group
-    ("NFL PPV" for an NFL game) before the catch-all ones."""
+    """Use the league's own group as a tie-breaker when ranking matching feeds."""
     tag = re.compile(rf"\b{re.escape(scoreboard.LEAGUES[ev['league']][1])}\b", re.I)
-    feeds = finder.find_all(scoreboard.event_keys(ev))
+    feeds = finder.find_all(scoreboard.event_keys(ev), limit=len(finder.items))
     if ev.get("card"):      # a fight card: not its press conference or weigh-ins, and its prelims after the main card
         feeds = [f for f in feeds if not NOT_FIGHT_FEED.search(f["name"] or "")]
-    feeds.sort(key=lambda f: (f["status"] != "ok", bool(ev.get("card") and PRELIMS.search(f["name"] or "")),
-                              not tag.search(f["group"] or "")))
-    return feeds[:MAX_FEEDS]
+    feeds.sort(key=lambda f: not tag.search(f["group"] or ""))
+    return feeds
 
 
 NOT_FIGHT_FEED = re.compile(r"press conference|presser|weigh.?ins?|face.?offs?|countdown|embedded|post.?fight|pre.?fight|"
                             r"media day|open workouts?|recap|highlights", re.I)
-PRELIMS = re.compile(r"\b(early )?prelim", re.I)
 
 
 def _game_items(evs, taken, now, finder):
@@ -414,13 +408,13 @@ def _game_items(evs, taken, now, finder):
 _fc_cache = {"key": None, "feeds": {}}
 
 
-def _fight_feeds(now):
+def _fight_feeds(now, rows=None):
     """{TheSportsDB show id: [event feeds named for it]}, worked out once a minute (the feeds are many)."""
     fightdb._near(now)          # refresh its show list first, so the key below doesn't change during the pass
-    key = (id(_base()), now // 60, fightdb._cache["t"])
+    key = (id(_base()), now // 60, fightdb._cache["t"], frozenset(_regions()))
     if _fc_cache["key"] != key:
         out = {}
-        for r in _event_rows():
+        for r in rows if rows is not None else _event_rows():
             name = r["name"] or ""
             if (HEADER.search(name) or ENDED.match(name) or not group_kind(r["grp"], name)
                     or not in_region(r["grp"]) or not fightdb.promotion_of(name)):
@@ -435,7 +429,7 @@ def _fight_feeds(now):
 _dated_memo = {}               # (feed name, group, regions, year) -> could it be a dated sports row (_dated_feeds)
 
 
-def _dated_feeds(now):
+def _dated_feeds(now, rows):
     """(entries, by_title_time): the event feeds whose names give a sport's date and time. The feeds are read
     every time, so a renamed feed or a new status shows at once; whether a name can be one at all (not a
     header, an event group in the regions picked, a dated sports title) never changes for that name, and
@@ -444,7 +438,7 @@ def _dated_feeds(now):
     if len(_dated_memo) > 200_000:
         _dated_memo.clear()
     entries, by_title_time = [], {}
-    for r in _event_rows():
+    for r in rows:
         name = r["name"] or ""
         k = (name, r["grp"], regions, year)
         maybe = _dated_memo.get(k)
@@ -465,9 +459,9 @@ def _dated_feeds(now):
     return entries, by_title_time
 
 
-def _scheduled_feed_rows(progs, existing, now):
+def _scheduled_feed_rows(progs, existing, now, rows=None):
     """Upcoming sports named in PPV/event feed labels, when the label supplies a date and time."""
-    entries, by_title_time = _dated_feeds(now)
+    entries, by_title_time = _dated_feeds(now, rows if rows is not None else _event_rows())
 
     represented = {f["key"] for p in existing for f in p.get("feeds", [])}
     prog_starts = {}
@@ -500,15 +494,15 @@ def _scheduled_feed_rows(progs, existing, now):
     return out
 
 
-def _fight_cards(progs, now):
+def _fight_cards(progs, now, rows):
     """Wrestling and fight shows from TheSportsDB (fightdb.py), added to what's already listed: a guide
     listing that is one gets its card ("fight") and the event feeds named for it. A show no listing is
     gets a row of its own only when an event feed is named for it and its start time is known, so
     nothing is listed twice, and nothing that can't be watched. ESPN's games are left alone."""
     if not fightdb.selected():
-        return _scheduled_feed_rows(progs, progs, now)
+        return _scheduled_feed_rows(progs, progs, now, rows)
     try:
-        feeds = _fight_feeds(now)
+        feeds = _fight_feeds(now, rows)
         taken = set()
         for p in progs:
             if p.get("event") or (p.get("kind") or program_kind(p)) in ("replay", "show"):
@@ -537,14 +531,17 @@ def _fight_cards(progs, now):
                         "kind": "live" if ev["start"] <= now else "on", "fight": {**pub, "main": fightdb.main_match(ev)}})
     except Exception:  # noqa: BLE001 - the cards are extra: Sports & Events still shows everything else
         log.exception("Fight cards")
-        return _scheduled_feed_rows(progs, progs, now)
-    return out + _scheduled_feed_rows(progs, progs + out, now)
+        return _scheduled_feed_rows(progs, progs, now, rows)
+    return out + _scheduled_feed_rows(progs, progs + out, now, rows)
 
 
 def _dedupe(progs, now):
-    """The same game listed by two guides / channel copies: keep the first (lowest channel)."""
+    """Collapse guide copies only. _one_per_game already grouped scoreboard rows by event ID."""
     seen, out = set(), []
     for p in progs:
+        if p.get("event"):
+            out.append(p)
+            continue
         t = re.sub(r"^\s*live:\s*", "", (p["title"] or "").lower()).strip()
         k = (t, (p["subtitle"] or "").lower().strip())
         if p["start"] > now:
@@ -594,7 +591,7 @@ def _ch_num(p):
     return p["ch"]["number"] if p["ch"] else 10 ** 9
 
 
-def _games(now, later=True, steps=None):
+def _games(now, rows, later=True, steps=None):
     """(on now, coming up). later=False: only On Now is wanted, coming up is left incomplete.
     steps: a timing.Steps to lap each part on (overview() logs where the time went)."""
     lap = steps.lap if steps else (lambda what: None)
@@ -605,7 +602,7 @@ def _games(now, later=True, steps=None):
     progs.sort(key=lambda p: (p["start"] > now, p["start"] if p["start"] > now else 0, p["ch"]["number"]))
     progs, taken = _one_per_game(progs, now)
     lap("one per game")
-    finder = _feed_finder() if evs else None
+    finder = _feed_finder(rows) if evs else None
     lap("feed finder")
     by_id = {e["id"]: e for e in evs}
     progs = _dedupe(progs, now)
@@ -616,12 +613,14 @@ def _games(now, later=True, steps=None):
             p["feeds"] = _game_feeds(finder, by_id[p["event"]["id"]])
             p["feed"] = p["feeds"][0] if p["feeds"] else None       # the first choice
     lap("event feeds for games")
-    progs += _game_items(evs, taken, now, finder)
+    progs += _game_items(evs if later else [e for e in evs if e["start"] <= now], taken, now, finder)
     lap("games without a listing")
-    progs += _fight_cards(progs, now)
+    progs += _fight_cards(progs, now, rows)
     lap("fight cards")
     on_now = [p for p in progs if p["start"] <= now]
     upcoming = sorted((p for p in progs if p["start"] > now), key=lambda p: (p["start"], _ch_num(p)))[:300]
+    rank_places(on_now + upcoming, rows, now)
+    lap("watch options")
     for p in on_now + upcoming:
         e = p.get("event")
         p["sport"] = e["sport"] if e else (p.get("sport") or sport_type(p))
@@ -655,7 +654,7 @@ def favorite_alerts(now=None):
         return []
     if _alerts["sig"] == sig and now - _alerts["t"] < 120:
         return _alerts["list"]
-    on_now, upcoming = _games(now)
+    on_now, upcoming = _games(now, broadcast_rows())
     out = [p for p in on_now + upcoming
            if _fav(p) and p["start"] < now + ALERT_AHEAD and p["event"]["state"] != "post" and (p["ch"] or p.get("feed"))]
     _alerts.update(t=now, sig=sig, list=out)
@@ -685,8 +684,11 @@ def overview(tab="", why=""):
     now = int(time.time())
     steps = timing.Steps()
     out = {}
+    rows = None
     if tab in ("", "now", "up"):
-        on_now, upcoming = _games(now, later=tab != "now", steps=steps)
+        rows = broadcast_rows()
+        steps.lap("event streams")
+        on_now, upcoming = _games(now, rows, later=tab != "now", steps=steps)
         if tab != "up":
             out["on_now"] = on_now
         if tab != "now":
@@ -695,7 +697,7 @@ def overview(tab="", why=""):
         out["channels"] = _channels_now(now)
         steps.lap(f"channels ({len(out['channels'])})")
     if tab in ("", "ev"):
-        out["groups"] = [{k: v for k, v in g.items() if k != "feeds"} for g in event_groups()]
+        out["groups"] = [{k: v for k, v in g.items() if k != "feeds"} for g in event_groups(rows)]
         steps.lap(f"event groups ({len(out['groups'])})")
     if why == "screen" or steps.total() >= SLOW_OVERVIEW:
         log.info("Sports & Events%s for %s: %s", f" ({tab})" if tab else "", why or "Home / alerts / warm-up", steps)
@@ -837,8 +839,25 @@ def _maybe_sport(p):
 
 # ------------------------------------------------------------------ event / PPV feeds
 def _event_rows():
-    return db.rows("""SELECT s.key, s.name, s.grp, s.logo, s.status, s.checked_at, src.type AS src_type
+    return db.rows("""SELECT s.key, s.name, s.grp, s.logo, s.status, s.checked_at, s.source_id,
+                             src.priority, src.type AS src_type
                       FROM streams s JOIN sources src ON src.id=s.source_id WHERE src.enabled=1""")
+
+
+_broadcast_cache = None
+
+
+def broadcast_rows():
+    """One read-only snapshot for the TV tabs, alerts and DVR. Probes and guide changes invalidate it."""
+    global _broadcast_cache
+    base = _base()
+    entry = _broadcast_cache
+    if entry and entry[0] is base and time.monotonic() - entry[1] < 60:
+        return entry[2]
+    rows = _event_rows()
+    if _broadcast_cache is entry:
+        _broadcast_cache = (base, time.monotonic(), rows)
+    return rows
 
 
 def _feed_out(r):
@@ -856,11 +875,13 @@ def _group_name(r, kind):
 _groups_cache = {"t": 0, "data": None, "src": None}
 
 
-def event_groups():
-    if _groups_cache["data"] is not None and _groups_cache["src"] is _base() and time.time() - _groups_cache["t"] < 60:
+def event_groups(rows=None):
+    settings = (frozenset(_regions()), config.get("probe_xtream"))
+    if (_groups_cache["data"] is not None and _groups_cache["src"] is _base()
+            and _groups_cache.get("settings") == settings and time.time() - _groups_cache["t"] < 60):
         return _groups_cache["data"]
     groups = {}
-    for r in _event_rows():
+    for r in rows if rows is not None else _event_rows():
         if HEADER.search(r["name"] or "") or not in_region(r["grp"]):
             continue
         kind = group_kind(r["grp"], r["name"])
@@ -878,7 +899,7 @@ def event_groups():
         g["named"] = sum(not f["slot"] for f in g["feeds"])
         g["checked"] = max((f["checked"] for f in g["feeds"]), default=0)
     out = sorted(groups.values(), key=lambda g: (g["named"] == 0, _natural(g["name"])))
-    _groups_cache.update(t=time.time(), data=out, src=_base())
+    _groups_cache.update(t=time.time(), data=out, src=_base(), settings=settings)
     return out
 
 
@@ -909,6 +930,7 @@ def start_check(group=None):
         check_state.update(running=True, group=group or "", done=0, total=len(rows), live=0)
 
     def run():
+        global _broadcast_cache
         try:
             def prog(d, t):
                 check_state["done"] = d
@@ -916,7 +938,10 @@ def start_check(group=None):
             ok, n = asyncio.run(probe.probe_many(todo, prog, conc=40, tmo=6))
             check_state.update(done=n, live=ok)
         finally:
+            _broadcast_cache = None
             _groups_cache["data"] = None
+            _fc_cache["key"] = None
+            _alerts["sig"] = None
             check_state.update(running=False, finished=int(time.time()))
     threading.Thread(target=run, daemon=True).start()
     return True
