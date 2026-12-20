@@ -480,7 +480,7 @@ def public(ev):
     return {"id": ev["id"], "promotion": PROMOTIONS[ev["promo"]][0], "sport": PROMOTIONS[ev["promo"]][2],
             "name": ev["name"], "day": ev["day"], "start": ev["start"] if ev["timed"] else None,
             "venue": ev["venue"], "place": ev["place"], "poster": ev["poster"], "card": ev["card"],
-            "results": ev["results"] if over else [], "source": "TheSportsDB"}
+            "results": ev["results"] if over and not config.get("sports_spoiler_free") else [], "source": "TheSportsDB"}
 
 
 def main_match(ev):

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from tunerbox import config, db, guide, scoreboard, sports
+from tunerbox import api, config, db, guide, scoreboard, sports
 
 
 @pytest.mark.parametrize("title, category, want", [
@@ -268,6 +268,30 @@ def test_numbered_events_are_searchable_but_empty_slots_are_not():
     assert {f["name"] for f in sports.search("PPV")["feeds"]} == {"UFC 310", "WrestleMania 41"}
 
 
+def test_postponed_favorite_without_channel_is_only_a_status_alert():
+    now = int(time.time())
+    _store({**_game(1, "nfl", now + 300, {**EAGLES, "id": "21"}, COWBOYS, "post"), "notice": "Postponed"})
+    config.update({"sports_teams": ["nfl:21"]})
+    assert not sports.favorite_alerts(now)
+    config.update({"sports_status_alerts": True})
+    alert, = sports.favorite_alerts(now)
+    assert alert["event"]["notice"] == "Postponed" and not alert["ch"]
+
+
+def test_spoiler_protection_invalidates_cached_alerts_and_hides_stats():
+    now = int(time.time())
+    _channel(5, "FOX", [(now - 600, now + 7200, "NFL Football", "Dallas Cowboys at Philadelphia Eagles", "Sports")])
+    _store({**_game(1, "nfl", now - 600, {**EAGLES, "id": "21"}, COWBOYS, "in", "OT"), "period": 5})
+    guide.invalidate()
+    config.update({"sports_teams": ["nfl:21"]})
+    assert sports.favorite_alerts(now)[0]["event"]["score"]
+    config.update({"sports_spoiler_free": True})
+    for e in (sports.favorite_alerts(now)[0]["event"], sports.overview("now")["on_now"][0]["event"]):
+        assert not any(e[k] for k in ("detail", "score", "ot", "close"))
+        assert all(not team["score"] for team in e["teams"])
+    assert api.api_sports_stats(id="nfl:1") == {"enabled": False, "game": None, "others": []}
+
+
 def test_watch_options_rank_before_cutoff_and_keep_guide_channel():
     now = int(time.time())
     title = "Dallas Cowboys at Philadelphia Eagles"
@@ -425,6 +449,18 @@ def test_favorite_teams_first_and_alerted():
 
     config.update({"sports_teams": []})
     assert sports.favorite_alerts(now) == []
+
+
+def test_favorite_alert_beyond_display_limit():
+    now = int(time.time())
+    start = now + 7200
+    _channel(5, "FOX", [(start, start + 10800, "NFL Football", "Dallas Cowboys at Philadelphia Eagles", "Sports")])
+    _channel(6, "Sports", [(now + i * 10, now + (i + 1) * 10, f"Event {i}", "", "Sports") for i in range(1, 301)])
+    _store(_game(1, "nfl", start, {**EAGLES, "id": "21"}, COWBOYS))
+    config.update({"sports_teams": ["nfl:21"]})
+    guide.invalidate()
+    assert len(sports.overview("up")["upcoming"]) == 300
+    assert [p["event"]["id"] for p in sports.favorite_alerts(now)] == ["nfl:1"]
 
 
 def test_live_rows_precede_on_rows_even_when_on_row_is_a_favorite():

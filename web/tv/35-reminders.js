@@ -7,6 +7,7 @@
 const REMIND_LEAD = 60;          // pop up this many seconds before the start
 const REMIND_SHOW = 150 * 1000;  // ... and stay up this long
 const RM = { list: [], games: [], shown: null, hideTimer: null };
+const lastGameState = new Map();
 const rmSeen = () => { try { return new Set(JSON.parse(localStorage.getItem("tb.reminded") || "[]")); } catch (_) { return new Set(); } };
 const rmKey = (r) => r.key || (r.game ? `game:${r.game.event.id}` : `${r.number}:${r.start}`);
 
@@ -27,9 +28,37 @@ async function loadGameAlerts() {
   try {
     const games = await api("/api/sports/alerts");
     // close-game pop-ups can be turned off (Setup › Settings › Sports); an older server has no setting: on
-    const closeOn = !S.settings || S.settings.sports_close_alerts !== false;
-    RM.games = [...games.map(gameReminder), ...(closeOn ? games.filter((p) => p.event && (p.event.close || p.event.ot)).map(closeAlert) : [])];
-  } catch (_) {}
+    const st = S.settings || {}, alerts = [], t = now();
+    const active = new Set();
+    for (const p of games) {
+      const e = p.event, start = e.start || p.start, old = lastGameState.get(e.id);
+      const online = gameFeeds(p).some((f) => f.signal === "ok");
+      active.add(e.id);
+      lastGameState.set(e.id, { online, state: e.state, main: e.main_card });
+      const base = gameReminder(p);
+      const update = (type, kind) => alerts.push({ ...base, key: `${type}:${e.id}`, kind, start: t, stop: t + 150, when: kind });
+      if (e.notice) {
+        if (st.sports_status_alerts) update(e.notice, e.notice);
+        else if (e.notice === "Delayed" && (p.ch || p.feed)) alerts.push(base);
+        continue;
+      }
+      if (e.main_card && !spFav(p)) {
+        if (st.sports_status_alerts && !old?.main) update("main", "Main card");
+        continue;
+      }
+      if (st.sports_early_alerts && start > t + REMIND_LEAD && start <= t + 900) {
+        alerts.push({ ...base, key: `early:${e.id}`, kind: "Starting soon", when: `Starts at ${fmtTime(start)}`,
+                      start: t, stop: start - REMIND_LEAD });
+      }
+      if (st.sports_status_alerts && old?.state === "pre" && e.state === "in" && rmSeen().has(`game:${e.id}`))
+        update("live", "Game underway");
+      alerts.push({ ...base, start: e.state === "in" ? Math.min(start, t) : start });
+      if (st.sports_feed_alerts && e.state === "in" && online && old && !old.online) update("feed", "Feed online");
+      if (!st.sports_spoiler_free && st.sports_close_alerts !== false && (e.close || e.ot)) alerts.push(closeAlert(p));
+    }
+    for (const id of lastGameState.keys()) if (!active.has(id)) lastGameState.delete(id);
+    RM.games = alerts;
+  } catch (e) { console.warn("Sports alerts unavailable", e); }
 }
 async function loadReminders() {
   try { RM.list = await api("/api/reminders"); } catch (_) { return; }
@@ -84,6 +113,7 @@ function hideReminder() {
 function watchReminder() {
   const r = RM.shown; if (!r) return;
   hideReminder();
+  if (r.game?.event?.notice) return;
   closeOverlays();
   if (S.mode === "playback") { $("playback").classList.add("hidden"); recLeave(); destroyPlayer(); }   // leave the recording
   if (r.game) pickGame({ ...r.game, start: Math.min(r.game.start, now()) });     // counts as on now: watch, not record

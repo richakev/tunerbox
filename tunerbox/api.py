@@ -445,6 +445,8 @@ def api_sports_stats(ch: str = "", feed: str = "", id: str = ""):
     "enabled" is false when no leagues or favorite teams are picked in Setup › Settings › Sports."""
     # "fight" (only when there is one): a wrestling or fight show's card from TheSportsDB (fightdb), when no
     # scoreboard game is there. Without one the answer is what it always was.
+    if config.get("sports_spoiler_free"):
+        return {"game": None, "others": [], "enabled": False}
     fight = None if id or not fightdb.selected() else gamestats.fight_for(ch=ch, feed=feed)
     extra = {"fight": fight} if fight else {}
     if not scoreboard.selected():

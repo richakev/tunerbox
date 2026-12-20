@@ -105,6 +105,10 @@ DEFAULTS = {
     "sports_layout": "basic",
     # A favorite team's game that turns close late on (or goes to overtime) pops up on the TV
     "sports_close_alerts": True,
+    "sports_spoiler_free": False,
+    "sports_early_alerts": False,
+    "sports_status_alerts": False,
+    "sports_feed_alerts": False,
     "sports_failover": False,
     # Wrestling and fight promotions whose shows' cards, venues and results are read from TheSportsDB and
     # added to their listings and event feeds on Sports & Events (keys are in fightdb.py; [] = off)

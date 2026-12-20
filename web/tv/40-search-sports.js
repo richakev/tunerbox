@@ -264,7 +264,7 @@ const SP_LISTS = [["now", "on_now"], ["up", "upcoming"], ["ch", "channels"], ["e
 const SP_GROUP = { MMA: "Fights", Boxing: "Fights" };          // sports the rail shows together
 const spGroupOf = (p) => SP_GROUP[p.sport] || p.sport || "Other";
 const spHidden = (p) => !SP.showRep && (p.kind === "replay" || p.kind === "show");
-const spLive = (p) => p.is_live || p.kind === "game" || p.kind === "live";
+const spLive = (p) => !p.event?.notice && (p.is_live || p.kind === "game" || p.kind === "live");
 // the tag on something that hasn't started: NEW for a first run (a game, a "Live: ..." title, AEW's New),
 // never LIVE, which is kept for what's on now. A re-air gets none.
 const spUpTag = (p) => (spLive(p) || (p.is_new && p.kind !== "replay" && p.kind !== "show") ? '<span class="sp-tag new">NEW</span>' : "");
@@ -364,6 +364,7 @@ function spAct(p) {
   return () => toast(`${e ? e.name : p.title}: none of your channels or event feeds has it${on ? ` (it's ${on})` : ""}`, 4000);
 }
 const spBadge = (p, timeOnly) => {
+  if (p.event?.notice) return `<span class="badge off">${esc(p.event.notice)}</span>`;
   if (p.start > now()) return `<span class="badge${p.ch || p.feed ? "" : " off"}">${esc(timeOnly ? fmtTime(p.start) : fmtWhen(p.start))}</span>`;
   if (spLive(p)) return '<span class="badge live">LIVE</span>';
   if (p.kind === "replay") return '<span class="badge off">REPLAY</span>';

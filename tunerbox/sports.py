@@ -591,7 +591,7 @@ def _ch_num(p):
     return p["ch"]["number"] if p["ch"] else 10 ** 9
 
 
-def _games(now, rows, later=True, steps=None):
+def _games(now, rows, later=True, steps=None, alerts_only=False):
     """(on now, coming up). later=False: only On Now is wanted, coming up is left incomplete.
     steps: a timing.Steps to lap each part on (overview() logs where the time went)."""
     lap = steps.lap if steps else (lambda what: None)
@@ -615,10 +615,27 @@ def _games(now, rows, later=True, steps=None):
     lap("event feeds for games")
     progs += _game_items(evs if later else [e for e in evs if e["start"] <= now], taken, now, finder)
     lap("games without a listing")
-    progs += _fight_cards(progs, now, rows)
+    if alerts_only:
+        updates = config.get("sports_status_alerts")
+        progs = [p for p in progs if p.get("event") and (_fav(p) or (updates and p["event"]["main_card"]))
+                 and p["event"]["start"] < now + ALERT_AHEAD and p["event"]["state"] != "post"
+                 and (p["ch"] or p.get("feed"))]
+        if updates:
+            # Postponed games may already have disappeared from the guide or been marked final.
+            found = {p["event"]["id"] for p in progs}
+            for ev in evs:
+                if (ev.get("notice") and ev["id"] not in found and ev["start"] < now + ALERT_AHEAD
+                        and scoreboard.favorite_teams(ev)):
+                    pub = scoreboard.public(ev)
+                    progs.append({"event": pub, "title": pub["name"], "subtitle": "", "start": ev["start"],
+                                  "stop": now + 600, "ch": None, "is_live": 0})
+    else:
+        progs += _fight_cards(progs, now, rows)
     lap("fight cards")
     on_now = [p for p in progs if p["start"] <= now]
-    upcoming = sorted((p for p in progs if p["start"] > now), key=lambda p: (p["start"], _ch_num(p)))[:300]
+    upcoming = sorted((p for p in progs if p["start"] > now), key=lambda p: (p["start"], _ch_num(p)))
+    if not alerts_only:
+        upcoming = upcoming[:300]
     rank_places(on_now + upcoming, rows, now)
     lap("watch options")
     for p in on_now + upcoming:
@@ -649,14 +666,16 @@ def favorite_alerts(now=None):
     reminder, but nobody has to set it). Each is the Sports screen's row for the game, so the TV
     can offer the same channels and feeds. Worked out again every two minutes at most."""
     now = int(now or time.time())
-    sig = (tuple(sorted(config.get("sports_teams") or [])), db.get_meta("sports_quick", ""), db.get_meta("epg_updated", ""))
-    if not sig[0]:
+    teams = config.get("sports_teams")
+    if not teams and not config.get("sports_status_alerts"):
         return []
+    sig = (tuple(sorted(teams or [])), db.get_meta("sports_quick", ""), config.get("sports_spoiler_free"),
+           config.get("sports_status_alerts"), tuple(scoreboard.selected()),
+           db.get_meta("epg_updated", ""), frozenset(_regions()), id(_base()))
     if _alerts["sig"] == sig and now - _alerts["t"] < 120:
         return _alerts["list"]
-    on_now, upcoming = _games(now, broadcast_rows())
-    out = [p for p in on_now + upcoming
-           if _fav(p) and p["start"] < now + ALERT_AHEAD and p["event"]["state"] != "post" and (p["ch"] or p.get("feed"))]
+    on_now, upcoming = _games(now, broadcast_rows(), alerts_only=True)
+    out = on_now + upcoming
     _alerts.update(t=now, sig=sig, list=out)
     return out
 

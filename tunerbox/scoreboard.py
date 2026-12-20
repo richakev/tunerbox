@@ -236,8 +236,12 @@ def parse_event(key, e):
         period, clock = int(status.get("period") or 0), float(status.get("clock") or 0)
     except (TypeError, ValueError):
         period, clock = 0, 0.0
+    status_text = " ".join(str(st.get(k) or "") for k in ("name", "description", "shortDetail")).lower()
+    notice = next((word for word in ("Postponed", "Delayed", "Canceled", "Suspended")
+                   if word.lower() in status_text.replace("cancelled", "canceled")), "")
     return {"id": f"{key}:{e.get('id')}", "league": key, "start": start, "state": state,
             "detail": (st.get("shortDetail") or "") if state != "pre" else "",
+            "notice": notice,
             "home": teams["home"], "away": teams["away"], "on": on[:3], "period": period, "clock": clock}
 
 
@@ -552,7 +556,14 @@ def public(ev):
     score = ""
     if ev["state"] != "pre" and ev["home"]["score"] != "" and ev["away"]["score"] != "":
         score = f"{ev['away']['abbr']} {ev['away']['score']}, {ev['home']['abbr']} {ev['home']['score']}"
+    hide = config.get("sports_spoiler_free")
+    teams = _sides(ev)
+    if hide:
+        for team in teams:
+            team["score"] = ""
     return {"id": ev["id"], "league": tag, "league_name": name, "heading": HEADING.get(ev["league"], name),
-            "sport": sport, "name": title(ev), "fav": favorite_teams(ev), "teams": _sides(ev),
-            "state": ev["state"], "detail": ev["detail"], "score": score, "on": ev["on"],
-            "close": is_close(ev), "ot": overtime(ev)}
+            "sport": sport, "name": title(ev), "fav": favorite_teams(ev), "teams": teams,
+            "state": ev["state"], "detail": "" if hide else ev["detail"], "score": "" if hide else score,
+            "on": ev["on"], "notice": ev.get("notice", ""), "start": ev["start"],
+            "main_card": bool(ev.get("card") and ev["detail"] == "Main card"),
+            "close": not hide and is_close(ev), "ot": not hide and overtime(ev)}

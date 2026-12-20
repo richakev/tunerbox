@@ -124,6 +124,29 @@ def rail(pg):
     return pg.evaluate("[...document.querySelectorAll('#sp-rail .sp-ri .sp-rn')].map((e) => e.textContent)")
 
 
+def test_opt_in_alerts_track_game_changes(browser):
+    t = int(time.time())
+    srv = Server(_data(t))
+    game = srv.data["on_now"][0]
+    game["event"].update(fav=["Lakers"], start=t + 600, state="pre")
+    game["feeds"] = [{"key": "a", "signal": "unknown"}]
+    srv.alerts = [game]
+    pg = _open(browser, srv)
+    pg.evaluate("""() => {
+        const m = window.__sp;
+        m.S.settings = {sports_early_alerts: true, sports_feed_alerts: true, sports_status_alerts: true};
+        window.alertKeys = async () => { await m.loadGameAlerts(); return m.RM.games.map(r => r.key || "start"); };
+    }""")
+    assert pg.evaluate("alertKeys()") == ["early:nba:1", "start"]
+    game["event"].update(state="in", start=t)
+    game["feeds"][0]["signal"] = "ok"
+    assert "feed:nba:1" in pg.evaluate("alertKeys()")
+    assert pg.evaluate("alertKeys()") == ["start"]
+    game["event"]["notice"] = "Delayed"
+    assert pg.evaluate("alertKeys()") == ["Delayed:nba:1"]
+    pg.close()
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_game_failover_is_opt_in_and_does_not_loop(browser, enabled):
     data = _data(int(time.time()))

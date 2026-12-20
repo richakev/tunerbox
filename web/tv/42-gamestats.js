@@ -155,7 +155,11 @@ async function gsLoad() {
   if (gsKey(curCh()) !== key || $("gstats").classList.contains("hidden")) return;
   GS.data = d.game; GS.others = d.others || []; GS.fight = d.fight || null;
   GS.sel = Math.min(GS.sel, Math.max(0, GS.others.length - 1));
-  if (d.enabled === false) { gsRender("Sports scores are off. To turn them on, go to Setup › Settings › Sports and pick the leagues (or teams) you follow."); return; }
+  if (d.enabled === false) {
+    gsRender(S.settings?.sports_spoiler_free ? "Scores are hidden. Turn off Hide sports spoilers in Setup › Settings › Sports to see them."
+      : "Sports scores are off. To turn them on, go to Setup › Settings › Sports and pick the leagues (or teams) you follow.");
+    return;
+  }
   if (!d.game && !GS.others.length && !(GS.fight && GS.fight.card.length)) { gsRender("No games are live right now."); return; }
   GS.tab = Math.min(GS.tab, Math.max(0, gsTabs().length - 1));
   gsRender();
