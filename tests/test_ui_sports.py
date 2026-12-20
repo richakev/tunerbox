@@ -124,6 +124,25 @@ def rail(pg):
     return pg.evaluate("[...document.querySelectorAll('#sp-rail .sp-ri .sp-rn')].map((e) => e.textContent)")
 
 
+def test_dashboard_filters_persist_and_reset(browser):
+    data = _data(int(time.time()))
+    data["on_now"][0]["event"]["close"] = True
+    data["on_now"][1]["ch"] = None
+    srv = Server(data)
+    pg = _open(browser, srv)
+    assert "Close games" in rail(pg) and "Today" in rail(pg)
+    pg.locator("#sp-rail .sp-ri").nth(rail(pg).index("Filters")).click()
+    pg.get_by_text("Available to watch only", exact=True).click()
+    _open(browser, srv, pg)
+    assert pg.locator("#sp-main .sp-hero").count() == 1
+    assert pg.locator("#sp-main .sp-card").count() == 0
+    pg.locator("#sp-rail .sp-ri").nth(rail(pg).index("Filters")).click()
+    pg.get_by_text("Clear filters", exact=True).click()
+    pg.locator("#sp-rail .sp-ri").first.click()
+    assert pg.locator("#sp-main .sp-card").count() == 1
+    pg.close()
+
+
 def test_opt_in_alerts_track_game_changes(browser):
     t = int(time.time())
     srv = Server(_data(t))

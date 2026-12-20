@@ -373,14 +373,45 @@ const spBadge = (p, timeOnly) => {
 };
 
 // ---- the left list
-function spRail() {
-  const d = SP.data, rows = [...(d.on_now || []), ...(d.upcoming || [])];
+const spFilterKeys = ["sport", "league", "country", "playable"];
+const spFilters = {};
+try {
+  for (const key of spFilterKeys) spFilters[key] = localStorage.getItem(`tb.sports.${key}`) || "";
+} catch (e) { console.warn("Could not load sports filters", e); }
+function spCountries(p) {
+  const codes = [p.ch, ...(p.also || [])].map((c) => c?.country);
+  for (const f of gameFeeds(p)) codes.push((f.group || f.name || "").match(/^\W*([a-z]{2,3})\s*[|:]/i)?.[1]);
+  return codes.filter(Boolean).map((s) => s.toUpperCase() === "USA" ? "US" : s.toUpperCase());
+}
+function spFiltered(data) {
+  const f = spFilters;
+  const keep = (p) => (!f.sport || p.sport === f.sport) && (!f.league || p.event?.league_name === f.league)
+    && (!f.country || spCountries(p).includes(f.country))
+    && (!f.playable || gameChans(p).length || gameFeeds(p).length);
+  return { ...data, on_now: data.on_now?.filter(keep), upcoming: data.upcoming?.filter(keep) };
+}
+function spQuickLists(d) {
+  const live = d.on_now || [], up = d.upcoming || [], rows = [...live, ...up];
+  return [
+    ["close", "Close games", live.filter(spClose)],
+    ["soon", "Next 30 minutes", up.filter((p) => p.start > now() && p.start <= now() + 1800 && !spHidden(p))],
+    ["today", "Today", rows.filter((p) => p.start < spEndOfToday() && !spHidden(p))],
+    ["cards", "Fight night", rows.filter((p) => (p.fight || ["MMA", "Wrestling", "Boxing"].includes(p.sport)) && !spHidden(p))],
+    ["ppv", "Pay-per-view", rows.filter((p) => gameFeeds(p).some((f) => f.kind === "ppv"))],
+    ["replays", "Replays & shows", rows.filter((p) => p.kind === "show" || p.kind === "replay")],
+  ].filter(([, , list]) => list.length);
+}
+function spRail(d, quick) {
+  const rows = [...(d.on_now || []), ...(d.upcoming || [])];
   const shown = rows.filter((p) => !spHidden(p));
   const rail = [{ key: "now", name: "Live now", icon: "📡", n: (d.on_now || []).filter((p) => !spHidden(p)).length,
                   live: (d.on_now || []).filter(spLive).length }];
   const favs = rows.filter((p) => p.event && p.event.fav && p.event.fav.length);
   if (favs.length) rail.push({ key: "fav", name: "Your teams", icon: "★", n: favs.length, live: favs.filter((p) => p.start <= now()).length });
   rail.push({ key: "up", name: "Coming up", icon: "⏱", n: (d.upcoming || []).filter((p) => !spHidden(p)).length }, { line: true });
+  rail.push({ key: "filters", name: "Filters", icon: "☰", n: Object.values(spFilters).filter(Boolean).length });
+  for (const [key, name, list] of quick) rail.push({ key, name, icon: "›", n: list.length });
+  rail.push({ line: true });
   // each sport, counting what's on today; one with nothing today folds under "More sports"
   const by = new Map(), eod = spEndOfToday();
   for (const p of shown) {
@@ -477,10 +508,40 @@ function spByDay(rows, add) {
 }
 
 // builds the right side; returns [html, items]
-function spMain() {
-  const d = SP.data, items = [], n0 = now();
+function spMain(d, quick) {
+  const items = [], n0 = now();
   const add = (act) => { items.push({ act }); return items.length - 1; };
   const sec = SP.sec;
+  if (sec === "filters") {
+    const rows = [...(SP.data.on_now || []), ...(SP.data.upcoming || [])];
+    let html = '<div class="sp-title"><h2>Filters</h2><span>Game lists on this TV</span></div>';
+    const set = (key, value) => {
+      spFilters[key] = value;
+      try { localStorage.setItem(`tb.sports.${key}`, value); }
+      catch (e) { toast("Filters only apply until you reload this screen."); }
+    };
+    const button = (title, value, act) => `<div class="sp-row f" data-i="${add(act)}"><span class="sp-main">${esc(title)}</span><span class="r">${esc(value)}</span></div>`;
+    html += button("Available to watch only", spFilters.playable ? "On" : "Off", () => {
+      set("playable", spFilters.playable ? "" : "yes"); renderSports();
+    });
+    for (const [key, title, values] of [["sport", "Sport", rows.map((p) => p.sport)],
+      ["league", "League", rows.map((p) => p.event?.league_name)], ["country", "Broadcast country", rows.flatMap(spCountries)]]) {
+      html += button(title, spFilters[key] || "All", () => {
+        const choices = ["", ...[...new Set(values.filter(Boolean))].sort()];
+        openDialog(title, "Applies to game lists on this TV", choices.map((value) => ({
+          label: value || "All", act: () => { set(key, value); closeDialog(); renderSports(); }
+        })));
+      });
+    }
+    html += button("Clear filters", "", () => { for (const key of spFilterKeys) set(key, ""); renderSports(); });
+    return [html, items];
+  }
+  const section = quick.find(([key]) => key === sec);
+  if (section) {
+    const [, name, rows] = section;
+    return [`<div class="sp-title"><h2>${esc(name)}</h2><span>${rows.length}</span></div>`
+      + spByDay([...rows].sort((a, b) => a.start - b.start), add), items];
+  }
   const wait = (key) => (d[key] ? "" : `<div class="sp-msg">${esc(SP.errors[key] || "Loading…")}</div>`);
   const hiddenNote = (list) => {
     const n = list.filter((p) => p.kind === "replay" || p.kind === "show").length;
@@ -627,14 +688,15 @@ function renderSports() {
     if (SP.scores[e.id] !== undefined && SP.scores[e.id] !== e.score && e.score) SP.flash.add(e.id);
     SP.scores[e.id] = e.score;
   }
-  SP.rail = spRail();
+  const data = spFiltered(SP.data), quick = spQuickLists(data);
+  SP.rail = spRail(data, quick);
   let ri = SP.rail.findIndex((r) => r.key === SP.sec);
   if (ri < 0) { ri = 0; SP.sec = SP.rail[0].key; }
   SP.ri = ri;
   $("sp-rail").innerHTML = SP.rail.map((r, i) => (r.line ? '<div class="sp-line"></div>'
     : `<div class="sp-ri${i === ri ? " sel" : ""}${i === ri && SP.zone === "rail" ? " focus" : ""}" data-r="${i}"><span class="sp-ico" aria-hidden="true">${r.icon}</span>`
       + `<span class="sp-rn">${esc(r.name)}</span>${r.live ? `<span class="sp-rl">${r.live}</span>` : ""}<span class="sp-rc">${r.n || ""}</span></div>`)).join("");
-  const [html, items] = spMain();
+  const [html, items] = spMain(data, quick);
   SP.items = items;
   $("sp-main").innerHTML = html;
   if (SP.mi >= items.length) SP.mi = Math.max(0, items.length - 1);
