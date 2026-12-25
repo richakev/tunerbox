@@ -250,9 +250,7 @@ def _channels_by_epg(chans):
 
 
 def _chan_out(c):
-    country = COUNTRY_PREFIX.match(c.get("group") or "") or COUNTRY_PREFIX.match(c["name"] or "")
-    return {"number": c["number"], "name": c["name"], "label": c["label"], "logo": c["logo"],
-            "country": country.group(1).upper() if country else ""}
+    return {"number": c["number"], "name": c["name"], "label": c["label"], "logo": c["logo"]}
 
 
 _PROGRAMS_WITH_GENRES = """SELECT p.*, COALESCE(g.genres, '') AS genres
