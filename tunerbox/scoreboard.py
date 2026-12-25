@@ -289,7 +289,6 @@ def refresh(full=True, now=None):
         if full:
             db.set_meta("sports_full", now)
             db.set_meta("sports_sig", ",".join(keys))
-    _match_cache["key"] = None
     return good
 
 
@@ -447,7 +446,14 @@ class Finder:
         return next(iter(self.find_all(keys, 1)), None)
 
 
-_match_cache = {"key": None, "t": 0, "map": {}}
+_match_cache = {"entry": None}      # (key, time, map): swapped whole, so two threads never mix two of them
+
+
+def _match_key(ev):
+    """What a game's matching depends on. Scores, states and clocks aren't part of it, so the refresh every
+    few minutes during games keeps the matches; a moved start or a changed team name works them out again."""
+    return (ev["id"], ev["start"], ev.get("main"),
+            *(ev[side][k] for side in ("home", "away") for k in ("name", "nick", "loc", "short")))
 
 
 def match_programs(evs, epg_ids, lo, hi, cache_key=None, sport_of=None):
@@ -456,9 +462,10 @@ def match_programs(evs, epg_ids, lo, hi, cache_key=None, sport_of=None):
     game never lands on a baseball listing that happens to share two nicknames."""
     if not evs:
         return {}
-    key = (cache_key, tuple(e["id"] for e in evs), lo // 600)
-    if cache_key is not None and _match_cache["key"] == key and time.time() - _match_cache["t"] < 600:
-        return _match_cache["map"]
+    key = (cache_key, tuple(_match_key(e) for e in evs), lo // 600)
+    entry = _match_cache["entry"]
+    if cache_key is not None and entry and entry[0] == key and time.time() - entry[1] < 600:
+        return entry[2]
     starts = [e["start"] for e in evs]             # already sorted
     keys = [event_keys(e) for e in evs]
     # a fight card's listing starts with its main card, hours after the card (its prelims) does
@@ -493,7 +500,7 @@ def match_programs(evs, epg_ids, lo, hi, cache_key=None, sport_of=None):
             out[(p["channel"], p["start"])] = evs[n]["id"]
             break
     if cache_key is not None:
-        _match_cache.update(key=key, t=time.time(), map=out)
+        _match_cache["entry"] = (key, time.time(), out)
     return out
 
 

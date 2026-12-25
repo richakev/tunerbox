@@ -852,8 +852,21 @@ EARLY_CARD = 6 * 3600       # a fight card's listing can start this long after t
 _ANY_SPORT = re.compile(_WORLD_CUP.pattern + "|" + "|".join(f"(?:{rx.pattern})" for _, rx in SPORT_TYPES), re.I)
 
 
+_maybe_memo = {}            # (title, category, subtitle, genres) -> _maybe_sport's answer
+MAYBE_MAX = 100_000
+
+
 def _maybe_sport(p):
-    return is_sport_program(p) or any(_ANY_SPORT.search(p.get(k) or "") for k in ("title", "category", "subtitle"))
+    """Could the listing be a sport? The answer only depends on its texts, and a guide repeats them (and is
+    asked for again and again), so it's remembered: the patterns are most of the time guide_matchups takes."""
+    k = (p["title"], p["category"], p.get("subtitle"), p.get("genres"))
+    maybe = _maybe_memo.get(k)
+    if maybe is None:
+        if len(_maybe_memo) >= MAYBE_MAX:
+            _maybe_memo.clear()
+        maybe = _maybe_memo[k] = is_sport_program(p) or any(
+            _ANY_SPORT.search(p.get(f) or "") for f in ("title", "category", "subtitle"))
+    return maybe
 
 
 # ------------------------------------------------------------------ event / PPV feeds

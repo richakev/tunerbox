@@ -75,8 +75,8 @@ class LiveResponse(StreamingResponse):
 # ------------------------------------------------------------------ channels & guide
 @app.get("/api/channels")
 def api_channels(all: int = 0):
-    return [{k: v for k, v in c.items() if k != "streams"} | {"alts": max(0, len(c["streams"]) - 1)}
-            for c in guide.channels(bool(all) or None)]
+    return _json([{k: v for k, v in c.items() if k != "streams"} | {"alts": max(0, len(c["streams"]) - 1)}
+                  for c in guide.channels(bool(all) or None)])
 
 
 @app.get("/api/channels/{number}/feeds")
@@ -1780,30 +1780,47 @@ def out_channels_json(request: Request, unmapped: int = 1):
     return _roku_json(request, {"channels": rows})
 
 
+XMLTV_CHANNELS = 50         # channels whose listings are read and sent at a time in epg.xml
+
+
 @app.get("/epg.xml")
 def out_xmltv():
+    """Three days of every channel as XMLTV, sent as it's made: with a big playlist it runs to 100 MB or more,
+    too much to hold in memory whole on a small computer."""
+    return StreamingResponse(_xmltv(guide.channels(), int(time.time())), media_type="application/xml")
+
+
+def _xmltv(chans, now):
+    times = {}          # most shows start and end on the same few hundred half hours
+
     def fmt(t):
-        return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
-    now = int(time.time())
-    chans = guide.channels()
-    progs = epg.programs({c["epg"] for c in chans if c["epg"]}, now - 3600, now + 3 * 86400)
+        if t not in times:
+            times[t] = time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
+        return times[t]
     out = ['<?xml version="1.0" encoding="UTF-8"?>', '<tv generator-info-name="TunerBox">']
     for c in chans:
         out.append(f'<channel id="ch{c["number"]}"><display-name>{escape(c["name"])}</display-name>'
                    f'<display-name>{c["number"]}</display-name>'
                    + (f'<icon src="{escape(c["logo"])}"/>' if c["logo"] else "") + "</channel>")
-    for c in chans:
-        for p in progs.get(c["epg"], []):
-            out.append(f'<programme start="{fmt(p["start"])}" stop="{fmt(p["stop"])}" channel="ch{c["number"]}">'
-                       f'<title>{escape(p["title"] or "")}</title>'
-                       + (f'<sub-title>{escape(p["subtitle"])}</sub-title>' if p["subtitle"] else "")
-                       + (f'<desc>{escape(p["descr"])}</desc>' if p["descr"] else "")
-                       + (f'<category>{escape(p["category"])}</category>' if p["category"] else "")
-                       + (f'<episode-num system="onscreen">{escape(p["episode"])}</episode-num>' if p["episode"] else "")
-                       + (f'<icon src="{escape(epg.image_url(p["image"]))}"/>' if p["image"] else "")
-                       + ("<new/>" if p["is_new"] else "") + "</programme>")
-    out.append("</tv>")
-    return Response("\n".join(out), media_type="application/xml")
+    yield "\n".join(out) + "\n"
+    listed = [c for c in chans if c["epg"]]
+    for i in range(0, len(listed), XMLTV_CHANNELS):
+        part = listed[i:i + XMLTV_CHANNELS]
+        progs = epg.programs({c["epg"] for c in part}, now - 3600, now + 3 * 86400)
+        out = []
+        for c in part:
+            for p in progs.get(c["epg"], []):
+                out.append(f'<programme start="{fmt(p["start"])}" stop="{fmt(p["stop"])}" channel="ch{c["number"]}">'
+                           f'<title>{escape(p["title"] or "")}</title>'
+                           + (f'<sub-title>{escape(p["subtitle"])}</sub-title>' if p["subtitle"] else "")
+                           + (f'<desc>{escape(p["descr"])}</desc>' if p["descr"] else "")
+                           + (f'<category>{escape(p["category"])}</category>' if p["category"] else "")
+                           + (f'<episode-num system="onscreen">{escape(p["episode"])}</episode-num>' if p["episode"] else "")
+                           + (f'<icon src="{escape(epg.image_url(p["image"]))}"/>' if p["image"] else "")
+                           + ("<new/>" if p["is_new"] else "") + "</programme>")
+        if out:
+            yield "\n".join(out) + "\n"
+    yield "</tv>"
 
 
 @app.get("/guide.json")

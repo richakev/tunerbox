@@ -121,6 +121,7 @@ def init():
         for old in ("ix_vod_titles", "ix_vod_lang"):                       # indexes from test builds
             c.execute(f"DROP INDEX IF EXISTS {old}")
         c.execute("CREATE INDEX IF NOT EXISTS ix_vod_browse ON vod_titles(kind, hidden, name COLLATE NOCASE)")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_vod_added ON vod_titles(kind, hidden, added DESC)")   # Recently Added
         c.execute("CREATE INDEX IF NOT EXISTS ix_vod_same ON vod_titles(kind, search, year)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_vod_tmdb ON vod_titles(tmdb) WHERE tmdb!=''")
         # details fetched before bitrate / tmdb / o_search were kept: fetch those again (once, when next needed)
@@ -905,12 +906,13 @@ def _by_preference(rows, first=None):
 
 def _version_rows(t):
     # the same name and year, or (once details were fetched) the same TMDB id under a different name.
-    # kind is repeated in each branch so SQLite uses ix_vod_same and ix_vod_tmdb (a MULTI-INDEX OR), not a scan
+    # kind is repeated in each branch so SQLite uses ix_vod_same and ix_vod_tmdb (a MULTI-INDEX OR), not a scan;
+    # +t.kind: only checked, never looked up, or it would pick ix_vod_added over ix_vod_tmdb
     return db.rows(f"""SELECT t.id, t.tag, t.country, t.source_id, t.bitrate, t.duration, t.added, t.info_at,
                               src.name AS place, src.type AS source_type, t.kind, t.xid, t.plot, t.actors, t.director,
                               t.genre, t.year, t.rating, t.poster, t.ext, t.tmdb, t.o_search, t.av, lf.size, lf.path
                        {_FROM} LEFT JOIN lib_files lf ON lf.item_id=t.id       -- your own copy's file size
-                       WHERE (t.kind=? AND t.search=? AND t.year=?) OR (t.kind=? AND t.tmdb!='' AND t.tmdb=?)""",
+                       WHERE (t.kind=? AND t.search=? AND t.year=?) OR (+t.kind=? AND t.tmdb!='' AND t.tmdb=?)""",
                    (t["kind"], t["search"], t["year"], t["kind"], t["tmdb"] or ""))
 
 
