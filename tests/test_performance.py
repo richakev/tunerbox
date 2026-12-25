@@ -122,3 +122,56 @@ def test_recently_added_uses_its_index():
         f"EXPLAIN QUERY PLAN SELECT {vod._COLS} {vod._FROM} WHERE t.kind=? AND t.added>0 "
         "ORDER BY t.added DESC, t.name LIMIT 60", ("movie",)))
     assert "ix_vod_added" in plan
+
+
+def test_remembered_kinds_still_depend_on_everything_they_should():
+    """Two listings with the same texts but another flag, guide or year must not share an answer."""
+    p = {"title": "AEW Dynamite", "category": "Sports", "subtitle": "", "is_live": 0, "is_new": 0}
+    assert sports.sport_type(p) == "Wrestling"
+    for _ in range(2):
+        assert sports.program_kind({**p, "channel": "x:a"}) == "on"
+        assert sports.program_kind({**p, "channel": "gn:5"}) == "replay"
+        assert sports.program_kind({**p, "channel": "gn:5", "is_new": 1}) == "live"
+        assert sports.program_kind({**p, "channel": "gn:5", "is_live": 1}) == "live"
+        assert sports.program_kind(p, genres="Talk") == "show"
+        old = {**p, "title": "Slammiversary 2024"}
+        assert sports.program_kind(old, now=1_720_000_000) == "on"          # July 2024
+        assert sports.program_kind(old, now=1_790_000_000) == "replay"      # September 2026
+        assert sports.sport_type({"title": "Special", "category": "", "genres": "Series|Basketball"}) == "Basketball"
+        assert sports.sport_type({"title": "Special", "category": None, "genres": None}) == ""
+
+
+@pytest.mark.parametrize("desc", [0, 1])
+def test_guide_json_from_fewer_columns_is_unchanged(monkeypatch, desc):
+    now = int(time.time())
+    db.run("INSERT INTO programs VALUES ('gn:5', ?, ?, 'College Football', 'Texas at Texas A&M', 'Big game', 'S01E02', "
+           "'Sports', 'TV-G', 'http://p/1', 1, 1)", (now, now + 3600))
+    db.run("INSERT INTO programs(channel, start, stop) VALUES ('gn:5', ?, ?)", (now + 3600, now + 7200))
+    monkeypatch.setattr(guide, "channels", lambda *a: [{"number": 5, "name": "ESPN", "label": "ESPN", "epg": "gn:5"}])
+    client, url, real, asked = TestClient(api.app), f"/guide.json?desc={desc}&teams=1", epg.programs, []
+
+    def everything(*a, cols="*"):
+        asked.append(cols)
+        return real(*a)
+    got = client.get(url)
+    monkeypatch.setattr(epg, "programs", everything)
+    assert got.status_code == 200 and got.content == client.get(url).content
+    assert ("descr" in asked[0]) == bool(desc)
+    assert got.json() == {
+        "programs": {"5": [[now, now + 3600, "College Football", "Texas at Texas A&M", "Big game" if desc else "",
+                            "Sports", "S01E02", "TV-G"], [now + 3600, now + 7200, "", "", "", "", "", ""]]},
+        "matchups": {"5": {str(now): "Texas at Texas A&M"}}}
+
+
+def test_vod_counts_match_the_separate_queries():
+    for i, (on, tags) in enumerate([(1, ""), (0, ""), (1, '["EN"]')], 1):      # shown, off, only EN shown
+        db.run("INSERT INTO sources(id, name, type, url, enabled, vod_movies, vod_series, vod_tags) "
+               "VALUES (?, 'p', 'xtream', 'http://p', ?, 1, 1, ?)", (i, on, tags))
+        for n, (kind, tag, hidden) in enumerate([("movie", "EN", 0), ("movie", "FR", 0), ("movie", "", 0),
+                                                 ("series", "EN", 0), ("series", "DE", 1)]):
+            db.run("INSERT INTO vod_titles(id, source_id, kind, name, tag, hidden) VALUES (?, ?, ?, 'n', ?, ?)",
+                   (f"{i}:{n}", i, kind, tag, hidden))
+    c = vod.counts()
+    assert c["tags"] == db.one(f"SELECT count(DISTINCT t.tag) n {vod._FROM}")["n"] == 3
+    for kind, want in (("movie", 4), ("series", 2)):
+        assert c[kind]["total"] == db.one(f"SELECT count(*) n {vod._FROM} WHERE t.kind=?", (kind,))["n"] == want

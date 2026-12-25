@@ -693,10 +693,14 @@ def _tile(r, now):
 
 def counts():
     """How many movies and shows, and what's in progress / in My List, for each."""
-    n = {r["kind"]: r["n"] for r in db.rows(f"SELECT t.kind, count(*) n {_FROM} GROUP BY t.kind")}
+    n, tags = {}, set()         # totals and labels from one pass over the titles
+    for r in db.rows(f"SELECT t.kind, t.tag, count(*) n {_FROM} GROUP BY t.kind, t.tag"):
+        n[r["kind"]] = n.get(r["kind"], 0) + r["n"]
+        if r["tag"] is not None:
+            tags.add(r["tag"])
     listed = {r["kind"]: r["n"] for r in db.rows(f"SELECT t.kind, count(*) n {_FROM} JOIN vod_list l ON l.title_id=t.id "
                                                  "GROUP BY t.kind")}
-    out = {"enabled": enabled(), "tags": db.one(f"SELECT count(DISTINCT t.tag) n {_FROM}")["n"]}
+    out = {"enabled": enabled(), "tags": len(tags)}
     for k in KINDS:
         out[k] = {"total": n.get(k, 0), "continue": len(continue_watching(k)), "list": listed.get(k, 0)}
     return out

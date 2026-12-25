@@ -1837,7 +1837,8 @@ def out_guide_json(request: Request, hours: int = 12, desc: int = 1, teams: int 
     hours = max(1, min(72, hours))
     now = int(time.time())
     chans = guide.channels()
-    progs = epg.programs({c["epg"] for c in chans if c["epg"]}, now - 3 * 3600, now + hours * 3600)
+    progs = epg.programs({c["epg"] for c in chans if c["epg"]}, now - 3 * 3600, now + hours * 3600,
+                         cols="channel, start, stop, title, subtitle, category, episode, rating" + (", descr" if desc else ""))
     out = {}
     for c in chans:
         rows = progs.get(c["epg"]) if c["epg"] else None

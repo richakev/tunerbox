@@ -125,15 +125,23 @@ FLO = {"wrestling": "Wrestling", "hockey": "Hockey", "hoops": "Basketball", "gra
 _FLO = re.compile(r"^\W*flo(" + "|".join(FLO) + r")\s*:", re.I)
 
 
+TEXTS_MAX = 100_000         # answers remembered by _sport_type and _program_kind: a guide repeats its texts
+
+
 def sport_type(p):
     """'Basketball', 'Football'... for a guide listing, or '' when it can't tell."""
-    m = _FLO.match(p.get("title") or "")
+    return _sport_type(p.get("title") or "", p.get("category") or "", p.get("genres") or "", p.get("subtitle") or "")
+
+
+@functools.lru_cache(maxsize=TEXTS_MAX)     # up to 30 patterns on 3 texts, for every sports listing of two days
+def _sport_type(title, category, genres, subtitle):
+    m = _FLO.match(title)
     if m:
         return FLO[m.group(1).lower()]
-    cats = [c.strip() for c in [p.get("category") or ""] + (p.get("genres") or "").split("|")]
+    cats = [c.strip() for c in [category] + genres.split("|")]
     cats = " | ".join(c for c in cats if c and not _GENERIC_SPORT.match(c))
     # title first: UK-style guides file soccer under "Football"
-    fields = (p.get("title") or "", cats, p.get("subtitle") or "")
+    fields = (title, cats, subtitle)
     for text in fields:
         for name, rx in SPORT_TYPES:
             if text and rx.search(text):
@@ -159,27 +167,32 @@ NEW_IS_LIVE = {"Wrestling", "MMA", "Boxing"}
 
 
 def program_kind(p, genres="", now=None):
-    title = p.get("title") or ""
-    cats = " | ".join(c for c in [p.get("category") or "", genres or p.get("genres") or ""] if c)
+    return _program_kind(p.get("title") or "", p.get("category") or "", genres or p.get("genres") or "",
+                         bool(p.get("is_live")), bool(p.get("is_new")) and sport_type(p) in NEW_IS_LIVE,
+                         # Gracenote flags every first run "New" and live sport "Live": a listing with neither is a
+                         # re-air. Only Gracenote: many XMLTV guides never mark anything new, and would turn every
+                         # game into a replay.
+                         str(p.get("channel") or "").startswith("gn:") and not p.get("is_new"),
+                         time.localtime(now or time.time()).tm_year)
+
+
+@functools.lru_cache(maxsize=TEXTS_MAX)
+def _program_kind(title, category, genres, is_live, new_fight, rerun, this_year):
+    cats = " | ".join(c for c in [category, genres] if c)
     if SHOW_TITLE.search(title) or SHOW_GENRE.search(cats):
         return "show"
     year = _YEAR.search(title)
-    this_year = time.localtime(now or time.time()).tm_year
     # a year two or more back is an old event ("TNA No Surrender 2012"); last year's can still be live
     # in January ("2026 College Football Playoff")
     if REPLAY_TITLE.search(title) or REPLAY_GENRE.search(cats) or (year and int(year.group(1)) < this_year - 1):
         return "replay"
-    if p.get("is_live") or LIVE_TITLE.search(title):
+    if is_live or LIVE_TITLE.search(title):
         return "live"
     if re.search(r"\bclassic\b", title, re.I):
         return "replay"
-    if p.get("is_new") and sport_type(p) in NEW_IS_LIVE:
+    if new_fight:
         return "live"
-    # Gracenote flags every first run "New" and live sport "Live": a listing with neither is a re-air.
-    # Only Gracenote: many XMLTV guides never mark anything new, and would turn every game into a replay.
-    if str(p.get("channel") or "").startswith("gn:") and not p.get("is_new"):
-        return "replay"
-    return "on"
+    return "replay" if rerun else "on"
 
 
 def _natural(s):

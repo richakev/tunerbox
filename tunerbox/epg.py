@@ -700,7 +700,9 @@ def refresh_all(progress=None):
     return n1, n2
 
 
-def programs(channel_keys, start, stop):
+def programs(channel_keys, start, stop, cols="*"):
+    """{channel: [its listings on between start and stop, by start]}. `cols`: only these columns (with channel
+    among them), for a caller reading the whole guide: the descriptions are most of its bytes."""
     if not channel_keys:
         return {}
     out = {}
@@ -708,7 +710,7 @@ def programs(channel_keys, start, stop):
     for i in range(0, len(keys), 400):
         part = keys[i:i + 400]
         q = ",".join("?" * len(part))
-        for r in db.rows(f"""SELECT * FROM programs WHERE channel IN ({q}) AND stop > ? AND start < ?
+        for r in db.rows(f"""SELECT {cols} FROM programs WHERE channel IN ({q}) AND stop > ? AND start < ?
                              ORDER BY start""", (*part, start, stop)):
             out.setdefault(r["channel"], []).append(r)
     return out

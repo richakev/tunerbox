@@ -110,7 +110,7 @@ def test_guide_json_rows(client, monkeypatch):
     monkeypatch.setattr(guide, "channels", lambda *a: [{"number": 5, "epg": "x:a"}, {"number": 6, "epg": ""}])
     p = {"start": 100, "stop": 200, "title": "News", "subtitle": None, "descr": "d", "category": "News", "episode": "",
          "rating": "TV-G"}
-    monkeypatch.setattr(epg, "programs", lambda keys, a, b: {"x:a": [p]})
+    monkeypatch.setattr(epg, "programs", lambda keys, a, b, **k: {"x:a": [p]})
     r = client.get("/guide.json?hours=12", headers={"Accept-Encoding": "identity"})
     assert r.json() == {"programs": {"5": [[100, 200, "News", "", "d", "News", "", "TV-G"]]}}     # no listings: left out
     z = client.get("/guide.json", headers={"Accept-Encoding": "gzip"})
@@ -128,7 +128,7 @@ def test_guide_json_teams(client, monkeypatch):
                                                        {"number": 7, "epg": "x:b"}])
     p = {"start": 100, "stop": 200, "title": "College Football", "subtitle": "", "descr": "", "category": "Sports",
          "episode": "", "rating": ""}
-    monkeypatch.setattr(epg, "programs", lambda keys, a, b: {"x:a": [p], "x:b": [{**p, "start": 300}]})
+    monkeypatch.setattr(epg, "programs", lambda keys, a, b, **k: {"x:a": [p], "x:b": [{**p, "start": 300}]})
     monkeypatch.setattr(sports, "guide_matchups", lambda chans, progs: {("x:a", 100): "Texas at Texas A&M"})
     plain = client.get("/guide.json?hours=12").json()
     assert set(plain) == {"programs"}
@@ -148,7 +148,7 @@ def test_api_guide_programs_by_number(client, monkeypatch):
     monkeypatch.setattr(guide, "channels", lambda *a: [{"number": 5, "name": "Five", "epg": "x:a"}, {"number": 6, "name": "Six", "epg": ""}])
     p = {"channel": "x:a", "start": 100, "stop": 200, "title": "Café – Noticias", "subtitle": None, "descr": "d \u2022 \"q\"",
          "category": "News", "episode": "", "rating": "TV-G", "is_new": 1, "image": "", "score": 1.5}
-    monkeypatch.setattr(epg, "programs", lambda keys, a, b: {"x:a": [p]})
+    monkeypatch.setattr(epg, "programs", lambda keys, a, b, **k: {"x:a": [p]})
     monkeypatch.setattr(sports, "guide_matchups", lambda chans, progs: {("x:a", 100): "Texas at Texas A&M"})
     r = client.get("/api/guide?start=0&stop=300", headers={"Accept-Encoding": "identity"})
     assert r.headers["content-type"] == "application/json"
